@@ -117,6 +117,38 @@ if(NOT CCX_PASTIX_INT32_HEADER)
     "cannot safely link a CalculiX LP64 build. Check PaStiX configuration.")
 endif()
 
+# CMake can append the implicit libraries detected during the Fortran
+# compiler probe to a C-driven link. An explicit -lgcc_s on that list
+# is not overridden by the driver's -static-libgcc option.
+# Resolve the compiler's own static GCC/SEH archives without relying on
+# the unversioned MSYS2 library directory.
+foreach(_archive IN ITEMS libgcc.a libgcc_eh.a)
+  execute_process(
+    COMMAND "${CMAKE_C_COMPILER}" "-print-file-name=${_archive}"
+    RESULT_VARIABLE _ccx_gcc_result
+    OUTPUT_VARIABLE _ccx_gcc_archive
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(NOT _ccx_gcc_result STREQUAL "0" OR
+     NOT IS_ABSOLUTE "${_ccx_gcc_archive}" OR
+     NOT EXISTS "${_ccx_gcc_archive}")
+    message(FATAL_ERROR "Missing GCC static runtime archive: ${_archive}")
+  endif()
+  file(TO_CMAKE_PATH "${_ccx_gcc_archive}" _ccx_gcc_archive)
+  list(APPEND _ccx_win_archives "${_ccx_gcc_archive}")
+  message(STATUS "CalculiX: static GCC runtime ${_ccx_gcc_archive}")
+endforeach()
+
+# Keep this adjustment local to the full-static MinGW build. Remove
+# explicit shared GCC runtime entries, but retain other implicit
+# platform libraries and their ordering.
+foreach(_lang IN ITEMS C Fortran)
+  message(STATUS "CalculiX: ${_lang} implicit libraries before static filtering: ${CMAKE_${_lang}_IMPLICIT_LINK_LIBRARIES}")
+  list(FILTER CMAKE_${_lang}_IMPLICIT_LINK_LIBRARIES EXCLUDE REGEX
+    "(^|[/\\\\])(-l)?(lib)?gcc_s(_seh|_sjlj|_dw2)?(-1)?(\\\\.dll(\\\\.a)?|\\\\.a|\\\\.lib)?$")
+  message(STATUS "CalculiX: ${_lang} implicit libraries after static filtering: ${CMAKE_${_lang}_IMPLICIT_LINK_LIBRARIES}")
+endforeach()
+
 # CMake 3.28+ RESCAN groups archives as --start-group / --end-group on
 # MinGW/GNU ld, reproducing the known working manual link command.
 string(JOIN "," _ccx_win_link_group ccx ${CCX_EXTRA_LIBS} ${_ccx_win_archives})

@@ -62,10 +62,15 @@ jobs:
           set -euo pipefail
           if [[ '${{ matrix.preset }}' == 'ucrt64-static-lp64' ]]; then
             cmake --preset '${{ matrix.preset }}' \
-              -DCCX_STATIC_PASTIX_PREFIX="$(cygpath -am "$PWD/deps/pastix-static")"
+              -DCCX_STATIC_PASTIX_PREFIX="$(cygpath -am "$PWD/deps/pastix-static")" \
+              -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Map,CalculiX.map"
           else
             cmake --preset '${{ matrix.preset }}'
           fi
+      - name: Record final link command
+        run: |
+          set -euo pipefail
+          ninja -C 'build/${{ matrix.preset }}' -t commands CalculiX | tail -n 1 | tee link-command.txt
       - name: Build
         run: |
           set -euo pipefail
@@ -109,6 +114,8 @@ jobs:
             packages.txt
             pe-imports.txt
             dll-imports.txt
+            link-command.txt
+            build/${{ matrix.preset }}/CalculiX.map
             build/${{ matrix.preset }}/CMakeCache.txt
             build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: warn
