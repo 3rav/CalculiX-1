@@ -145,7 +145,7 @@ endforeach()
 foreach(_lang IN ITEMS C Fortran)
   message(STATUS "CalculiX: ${_lang} implicit libraries before static filtering: ${CMAKE_${_lang}_IMPLICIT_LINK_LIBRARIES}")
   list(FILTER CMAKE_${_lang}_IMPLICIT_LINK_LIBRARIES EXCLUDE REGEX
-    "(^|[/\\\\])(-l)?(lib)?gcc_s(_seh|_sjlj|_dw2)?(-1)?(\\\\.dll(\\\\.a)?|\\\\.a|\\\\.lib)?$")
+    "(^|[/\\\\])(-l)?(lib)?gcc_s(_seh|_sjlj|_dw2)?(-1)?([.]dll([.]a)?|[.]a|[.]lib)?$")
   message(STATUS "CalculiX: ${_lang} implicit libraries after static filtering: ${CMAKE_${_lang}_IMPLICIT_LINK_LIBRARIES}")
 endforeach()
 
