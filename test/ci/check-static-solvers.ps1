@@ -1,8 +1,9 @@
-# Run the same linear elastic C3D8 patch test with both linked solvers.
+# Run the same linear elastic C3D8 patch test with selected linked solvers.
 # Unit cube, E = 1000, nu = 0, F = 4 x 25: Ux = 0.1, Uy = Uz = 0.
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
-    [Parameter(Mandatory = $true)][string]$OutputDirectory
+    [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [ValidateSet('SPOOLES','PASTIX','PARDISO')][string[]]$Solvers = @('SPOOLES','PASTIX')
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -21,7 +22,8 @@ $number = '[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?'
 $tolerance = 1.0e-6
 $failures = @()
 
-foreach ($solver in @('SPOOLES', 'PASTIX')) {
+foreach ($solver in $Solvers) {
+    $env:MKL_NUM_THREADS = if ($solver -eq 'PARDISO') { '1' } else { '2' }
     $job = $solver.ToLowerInvariant()
     $dir = Join-Path $output $job
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -42,6 +44,8 @@ foreach ($solver in @('SPOOLES', 'PASTIX')) {
         }
         $marker = if ($solver -eq 'SPOOLES') {
             'Factoring the system of equations using the (?:un)?symmetric spooles solver'
+        } elseif ($solver -eq 'PARDISO') {
+            'Factoring the system of equations using the (?:un)?symmetric pardiso solver'
         } else {
             'IPARM_MIXED=\d+'
         }
