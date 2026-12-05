@@ -239,6 +239,11 @@ endif()
 
 # Use explicit archives rather than imported targets that may refer to DLLs.
 if(CCX_FULL_STATIC)
+  if(CALCULIX_INT64)
+    # Avoid the mixed-precision STRSM crash observed with PaStiX 6.4.0
+    # and OpenBLAS64 on Windows. Do not change the existing Linux builds.
+    target_compile_definitions(ccx PRIVATE CCX_PASTIX_FORCE_DOUBLE)
+  endif()
   include(StaticWindows)
   if(PARDISO)
     include(DynamicPardiso)

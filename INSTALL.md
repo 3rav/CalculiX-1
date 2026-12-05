@@ -136,7 +136,11 @@ and `MKL_THREADING_LAYER=SEQUENTIAL` before execution. Never use an LP64
 oneMKL interface with an I8 executable. Keep `PASTIX_ORDERING=0` (SCOTCH).
 The I8 helper explicitly selects the ILP64 LAPACKE interface and disables
 multi-threaded SCOTCH ordering while retaining multi-threaded PaStiX factorization
-and solve. CI verifies the linked OpenBLAS64, ARPACK64 and SCOTCH64 ABI at runtime.
+and solve. The Windows static I8 profile also forces PaStiX double precision
+(`IPARM_MIXED=0`) to avoid a crash observed in the mixed-precision triangular
+solve with OpenBLAS64. I4 retains the original mixed-precision behavior.
+CI verifies the selected precision, the linked OpenBLAS64 triangular solves,
+ARPACK64 eigenproblem and SCOTCH64 ordering at runtime.
 
 ## 1. Prerequisites
 

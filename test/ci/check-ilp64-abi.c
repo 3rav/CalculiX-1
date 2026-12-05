@@ -24,12 +24,28 @@ _Static_assert(sizeof(a_int) == 8, "ARPACK header is not ILP64");
 
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
     const char *config = openblas_get_config();
     printf("OpenBLAS config: %s\n", config);
     REQUIRE(strstr(config, "USE64BITINT") != NULL);
     double v[2] = {1., 2.};
     cblas_dscal(2, 2., v, 1);
     REQUIRE(v[0] == 2. && v[1] == 4.);
+    /* PaStiX's failing path used a transposed, lower triangular solve.
+     * Exercise both precisions on the same static OpenBLAS64 archive. */
+    const float sa[4] = {2.f, 3.f, 0.f, 4.f};
+    float sb[2] = {8.f, 8.f};
+    cblas_strsm(CblasColMajor, CblasLeft, CblasLower, CblasTrans,
+                CblasNonUnit, 2, 1, 1.f, sa, 2, sb, 2);
+    REQUIRE(fabsf(sb[0]-1.f) < 1e-6f && fabsf(sb[1]-2.f) < 1e-6f);
+    puts("PASS: OpenBLAS64 single-precision STRSM");
+    const double da[4] = {2., 3., 0., 4.};
+    double db[2] = {8., 8.};
+    cblas_dtrsm(CblasColMajor, CblasLeft, CblasLower, CblasTrans,
+                CblasNonUnit, 2, 1, 1., da, 2, db, 2);
+    REQUIRE(fabs(db[0]-1.) < 1e-12 && fabs(db[1]-2.) < 1e-12);
+    puts("PASS: OpenBLAS64 double-precision DTRSM");
+
     /* Test LAPACKE output integer width, not just small scalar arguments. */
     double a[4] = {2., 0., 0., 4.}, b[2] = {2., 8.};
     lapack_int piv[3] = {INT64_C(0x1234567800000000),
@@ -40,14 +56,47 @@ int main(void)
     REQUIRE(fabs(b[0]-1.) < 1e-12 && fabs(b[1]-2.) < 1e-12);
     puts("PASS: OpenBLAS64 / CBLAS / LAPACKE runtime ABI");
 
-    /* ARPACK must write a full 64-bit error code. Invalid n=0 is deliberate. */
-    a_int ido = 0, info = 0;
+    /* Solve the symmetric eigenproblem diag(1,2,3,4) using reverse
+     * communication. Request its largest eigenvalue, which is exactly 4. */
+    a_int ido = 0, info = 1;
     a_int iparam[11] = {0}, ipntr[14] = {0};
-    double resid[4] = {0}, vec[16] = {0}, workd[12] = {0}, workl[64] = {0};
-    dsaupd_c(&ido, "I", 0, "LM", 1, 0., resid, 2, vec, 4,
-             iparam, ipntr, workd, workl, 64, &info);
-    REQUIRE(ido == 99 && info == -1);
-    puts("PASS: ARPACK64 runtime ABI");
+    double resid[4] = {1., 1., 1., 1.};
+    double vec[16] = {0}, workd[12] = {0}, workl[48] = {0};
+    double eigenvalue[1] = {0}, z[4] = {0};
+    a_int select[4] = {0};
+    iparam[0] = 1;    /* exact shifts */
+    iparam[2] = 100;  /* maximum iterations */
+    iparam[6] = 1;    /* standard eigenproblem */
+    int finished = 0;
+    for (int iter = 0; iter < 1000; ++iter) {
+        dsaupd_c(&ido, "I", 4, "LM", 1, 1e-12, resid, 4, vec, 4,
+                 iparam, ipntr, workd, workl, 48, &info);
+        printf("ARPACK dsaupd: ido=%lld info=%lld\n",
+               (long long)ido, (long long)info);
+        REQUIRE(info >= 0);
+        if (ido == 99) { finished = 1; break; }
+        REQUIRE(ido == -1 || ido == 1 || ido == 2);
+        REQUIRE(ipntr[0] >= 1 && ipntr[0] <= 9);
+        REQUIRE(ipntr[1] >= 1 && ipntr[1] <= 9);
+        double *x = workd + ipntr[0] - 1;
+        double *y = workd + ipntr[1] - 1;
+        for (int k = 0; k < 4; ++k)
+            y[k] = (ido == 2 ? 1. : (double)(k+1)) * x[k];
+    }
+    REQUIRE(finished && info == 0 && iparam[4] >= 1);
+    dseupd_c(1, "A", select, eigenvalue, z, 4, 0., "I", 4, "LM",
+             1, 1e-12, resid, 4, vec, 4, iparam, ipntr,
+             workd, workl, 48, &info);
+    printf("ARPACK eigenvalue=%.16g info=%lld\n", eigenvalue[0], (long long)info);
+    REQUIRE(info == 0 && fabs(eigenvalue[0]-4.) < 1e-10);
+    double norm = 0., residual = 0.;
+    for (int k = 0; k < 4; ++k) {
+        norm += z[k]*z[k];
+        double r = ((double)(k+1)-eigenvalue[0])*z[k];
+        residual += r*r;
+    }
+    REQUIRE(fabs(norm-1.) < 1e-10 && sqrt(residual) < 1e-10);
+    puts("PASS: ARPACK64 eigenvalue and eigenvector");
 
     REQUIRE(SCOTCH_numSizeof() == 8);
     SCOTCH_Graph graph;

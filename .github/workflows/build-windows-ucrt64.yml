@@ -194,7 +194,7 @@ jobs:
             "$MINGW_PREFIX/lib/libbz2.a" "$MINGW_PREFIX/lib/liblzma.a" "$MINGW_PREFIX/lib/libz.a" \
             "$MINGW_PREFIX/lib/libgomp.a" "$MINGW_PREFIX/lib/libgfortran.a" "$MINGW_PREFIX/lib/libquadmath.a" \
             -Wl,--end-group -lpthread -lm
-          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 build/abi-check/check-ilp64.exe | tee build/abi-check/abi-results.txt
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 build/abi-check/check-ilp64.exe 2>&1 | tee build/abi-check/abi-results.txt
       - name: Verify numerical results of linked solvers
         id: solver_tests
         if: "!cancelled() && matrix.preset != 'ucrt64-lp64' && steps.build.outcome == 'success' && steps.import_check.outcome == 'success'"
@@ -209,7 +209,8 @@ jobs:
             $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
             $solvers += 'PARDISO'
           }
-          ./test/ci/check-static-solvers.ps1 -Executable 'build/${{ matrix.preset }}/CalculiX.exe' -OutputDirectory build/solver-tests -Solvers $solvers
+          $expectedMixed = if ($ilp64) { 0 } else { 1 }
+          ./test/ci/check-static-solvers.ps1 -Executable 'build/${{ matrix.preset }}/CalculiX.exe' -OutputDirectory build/solver-tests -Solvers $solvers -ExpectedPastixMixed $expectedMixed
       - name: Backtrace failed I8 PaStiX analysis
         if: failure() && endsWith(matrix.preset, '-ilp64') && steps.solver_tests.outcome == 'failure'
         run: |
