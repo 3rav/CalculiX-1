@@ -2,6 +2,8 @@ name: Build and publish release
 
 on:
   push:
+    branches:
+      - 'release-test/strip-i8'
     tags:
       - 'v*'
   workflow_dispatch:
