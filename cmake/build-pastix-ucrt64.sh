@@ -22,7 +22,11 @@ case "$index_bytes" in
       "-DBLA_PREFER_PKGCONFIG=ON"
       "-DBLA_PKGCONFIG_BLAS=openblas64"
       "-DBLA_PKGCONFIG_LAPACK=openblas64"
-      "-DCMAKE_C_FLAGS=-I$mingw_prefix/include/openblas64"
+      # LAPACKE's integer typedef is controlled by LAPACK_ILP64, not BLA_SIZEOF_INTEGER.
+      "-DCMAKE_C_FLAGS=-I$mingw_prefix/include/openblas64 -DLAPACK_ILP64"
+      # Isolate the SCOTCH64 ordering path from threaded SCOTCH contexts.
+      # This does not disable the parallel PaStiX numerical factorization/solve.
+      "-DPASTIX_ORDERING_SCOTCH_MT=OFF"
       "-DCBLAS_INCDIR=$mingw_prefix/include/openblas64"
       "-DLAPACKE_INCDIR=$mingw_prefix/include/openblas64"
     )
@@ -44,7 +48,7 @@ tar -xf pastix-6.4.0.tar.gz -C src --strip-components=1
 
 cmake -S src -B build -G Ninja \
   -DCMAKE_C_COMPILER=gcc -DCMAKE_Fortran_COMPILER=gfortran \
-  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_BUILD_TYPE="${CCX_PASTIX_BUILD_TYPE:-Release}" \
   -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DBUILD_DOCUMENTATION=OFF \

@@ -134,6 +134,9 @@ For dynamic PARDISO, use `ucrt64-pardiso-ilp64` with the same oneMKL
 header/import library arguments as for LP64. Set `MKL_INTERFACE_LAYER=ILP64`
 and `MKL_THREADING_LAYER=SEQUENTIAL` before execution. Never use an LP64
 oneMKL interface with an I8 executable. Keep `PASTIX_ORDERING=0` (SCOTCH).
+The I8 helper explicitly selects the ILP64 LAPACKE interface and disables
+multi-threaded SCOTCH ordering while retaining multi-threaded PaStiX factorization
+and solve. CI verifies the linked OpenBLAS64, ARPACK64 and SCOTCH64 ABI at runtime.
 
 ## 1. Prerequisites
 

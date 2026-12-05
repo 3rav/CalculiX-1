@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ '${{ matrix.preset }}' == *-ilp64 ]]; then
-            pacman --noconfirm --needed -S mingw-w64-ucrt-x86_64-openblas64 mingw-w64-ucrt-x86_64-arpack64 mingw-w64-ucrt-x86_64-scotch64 mingw-w64-ucrt-x86_64-bzip2 mingw-w64-ucrt-x86_64-xz
+            pacman --noconfirm --needed -S mingw-w64-ucrt-x86_64-openblas64 mingw-w64-ucrt-x86_64-arpack64 mingw-w64-ucrt-x86_64-scotch64 mingw-w64-ucrt-x86_64-bzip2 mingw-w64-ucrt-x86_64-xz mingw-w64-ucrt-x86_64-gdb
           else
             pacman --noconfirm --needed -S mingw-w64-ucrt-x86_64-openblas mingw-w64-ucrt-x86_64-arpack mingw-w64-ucrt-x86_64-spooles mingw-w64-ucrt-x86_64-pastix
           fi
@@ -94,7 +94,10 @@ jobs:
         if: matrix.preset != 'ucrt64-lp64'
         run: |
           index_bytes=4
-          if [[ '${{ matrix.preset }}' == *-ilp64 ]]; then index_bytes=8; fi
+          if [[ '${{ matrix.preset }}' == *-ilp64 ]]; then
+            index_bytes=8
+            export CCX_PASTIX_BUILD_TYPE=RelWithDebInfo
+          fi
           bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static" "$index_bytes"
       - name: Configure
         run: |
@@ -104,6 +107,10 @@ jobs:
           if [[ "$preset" != ucrt64-lp64 ]]; then
             args+=("-DCCX_STATIC_PASTIX_PREFIX=$(cygpath -am "$PWD/deps/pastix-static")")
             args+=("-DCMAKE_EXE_LINKER_FLAGS=-Wl,-Map,CalculiX.map")
+          fi
+          if [[ "$preset" == *-ilp64 ]]; then
+            args+=("-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g")
+            args+=("-DCMAKE_Fortran_FLAGS_RELEASE=-O3 -DNDEBUG -g")
           fi
           if [[ "$preset" == ucrt64-pardiso-* ]]; then
             args+=("-DCCX_PARDISO_INCLUDE_DIR=$CCX_MKL_INCLUDE")
@@ -115,6 +122,7 @@ jobs:
           set -euo pipefail
           ninja -C 'build/${{ matrix.preset }}' -t commands CalculiX | tail -n 1 | tee link-command.txt
       - name: Build
+        id: build
         run: |
           set -euo pipefail
           cmake --build --preset '${{ matrix.preset }}' --parallel 4
@@ -124,6 +132,7 @@ jobs:
           objdump -p 'build/${{ matrix.preset }}/CalculiX.exe' | tee pe-imports.txt
           grep 'DLL Name:' pe-imports.txt | tee dll-imports.txt
       - name: Check executable imports and launch without MSYS2
+        id: import_check
         if: matrix.preset != 'ucrt64-lp64'
         shell: pwsh
         run: |
@@ -171,13 +180,29 @@ jobs:
           # The GitHub Actions pwsh wrapper propagates LASTEXITCODE by default.
           # Only after verifying the exact expected exit status, return success.
           exit 0
+      - name: Verify ILP64 library ABI at runtime
+        if: endsWith(matrix.preset, '-ilp64')
+        run: |
+          set -euo pipefail
+          mkdir -p build/abi-check
+          gcc -std=c11 -O0 -g -DLAPACK_ILP64 -static -static-libgcc \
+            -I"$PWD/deps/pastix-static/include" \
+            test/ci/check-ilp64-abi.c -o build/abi-check/check-ilp64.exe \
+            -Wl,--start-group \
+            "$MINGW_PREFIX/lib/libarpack_64.a" "$MINGW_PREFIX/lib/libopenblas_64.a" \
+            "$MINGW_PREFIX/lib/libscotch.a" "$MINGW_PREFIX/lib/libscotcherr.a" \
+            "$MINGW_PREFIX/lib/libbz2.a" "$MINGW_PREFIX/lib/liblzma.a" "$MINGW_PREFIX/lib/libz.a" \
+            "$MINGW_PREFIX/lib/libgomp.a" "$MINGW_PREFIX/lib/libgfortran.a" "$MINGW_PREFIX/lib/libquadmath.a" \
+            -Wl,--end-group -lpthread -lm
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 build/abi-check/check-ilp64.exe | tee build/abi-check/abi-results.txt
       - name: Verify numerical results of linked solvers
-        if: matrix.preset != 'ucrt64-lp64'
+        id: solver_tests
+        if: "!cancelled() && matrix.preset != 'ucrt64-lp64' && steps.build.outcome == 'success' && steps.import_check.outcome == 'success'"
         shell: pwsh
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $ilp64 = '${{ matrix.preset }}' -like '*-ilp64'
-          $solvers = if ($ilp64) { @('PASTIX') } else { @('SPOOLES', 'PASTIX') }
+          [string[]]$solvers = if ($ilp64) { 'PASTIX' } else { 'SPOOLES', 'PASTIX' }
           if ('${{ matrix.preset }}' -like 'ucrt64-pardiso-*') {
             $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
             $env:MKL_INTERFACE_LAYER = if ($ilp64) { 'ILP64' } else { 'LP64' }
@@ -185,6 +210,21 @@ jobs:
             $solvers += 'PARDISO'
           }
           ./test/ci/check-static-solvers.ps1 -Executable 'build/${{ matrix.preset }}/CalculiX.exe' -OutputDirectory build/solver-tests -Solvers $solvers
+      - name: Backtrace failed I8 PaStiX analysis
+        if: failure() && endsWith(matrix.preset, '-ilp64') && steps.solver_tests.outcome == 'failure'
+        run: |
+          set -uo pipefail
+          exe="$(cygpath -am "$PWD/build/${{ matrix.preset }}/CalculiX.exe")"
+          if [[ '${{ matrix.preset }}' == ucrt64-pardiso-* ]]; then
+            export PATH="$(cygpath -u "$CCX_MKL_DLL_DIRS"):$PATH"
+            export MKL_INTERFACE_LAYER=ILP64 MKL_THREADING_LAYER=SEQUENTIAL
+          fi
+          export OMP_NUM_THREADS=2 CCX_NPROC_EQUATION_SOLVER=2 OPENBLAS_NUM_THREADS=1
+          export MKL_NUM_THREADS=2 PASTIX_SCHEDULER=0 PASTIX_ORDERING=0
+          cd build/solver-tests/pastix || exit 0
+          timeout 90s gdb --batch -ex 'set pagination off' -ex run \
+            -ex 'thread apply all bt' --args "$exe" -i pastix > gdb-pastix.txt 2>&1 || true
+          cat gdb-pastix.txt
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -196,6 +236,7 @@ jobs:
             dll-imports.txt
             link-command.txt
             build/solver-tests/**
+            build/abi-check/abi-results.txt
             build/${{ matrix.preset }}/CalculiX.map
             build/${{ matrix.preset }}/CMakeCache.txt
             build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
