@@ -32,6 +32,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            curl tar
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-gcc-fortran
             mingw-w64-ucrt-x86_64-cmake
@@ -41,6 +42,7 @@ jobs:
             mingw-w64-ucrt-x86_64-arpack
             mingw-w64-ucrt-x86_64-spooles
             mingw-w64-ucrt-x86_64-pastix
+            mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-libtool
             mingw-w64-ucrt-x86_64-zlib
       - name: Record toolchain and package versions
@@ -51,10 +53,19 @@ jobs:
           gfortran --version
           cmake --version
           pacman -Q > packages.txt
+      - name: Build static CPU-only PaStiX
+        if: matrix.preset == 'ucrt64-static-lp64'
+        run: |
+          bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static"
       - name: Configure
         run: |
           set -euo pipefail
-          cmake --preset '${{ matrix.preset }}'
+          if [[ '${{ matrix.preset }}' == 'ucrt64-static-lp64' ]]; then
+            cmake --preset '${{ matrix.preset }}' \
+              -DCCX_STATIC_PASTIX_PREFIX="$(cygpath -am "$PWD/deps/pastix-static")"
+          else
+            cmake --preset '${{ matrix.preset }}'
+          fi
       - name: Build
         run: |
           set -euo pipefail

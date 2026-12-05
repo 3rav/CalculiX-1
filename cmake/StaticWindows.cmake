@@ -17,7 +17,26 @@ set(CCX_STATIC_PREFIX "${_ccx_gcc_prefix}" CACHE PATH
 set(CCX_STATIC_LIBDIR "${CCX_STATIC_PREFIX}/lib" CACHE PATH
   "MSYS2 UCRT64 static archive directory")
 
+# PaStiX and its bundled SPM can come from a separate CPU-only installation.
+# Keep the headers and all three solver archives from the same build.
+set(CCX_STATIC_PASTIX_PREFIX "${CCX_STATIC_PREFIX}" CACHE PATH
+  "Prefix of the static LP64 PaStiX installation")
+if(CCX_STATIC_PASTIX_PREFIX STREQUAL CCX_STATIC_PREFIX)
+  set(_ccx_pastix_default_libdir "${CCX_STATIC_LIBDIR}")
+else()
+  set(_ccx_pastix_default_libdir "${CCX_STATIC_PASTIX_PREFIX}/lib")
+endif()
+set(CCX_STATIC_PASTIX_LIBDIR "${_ccx_pastix_default_libdir}" CACHE PATH
+  "Directory containing the matching static PaStiX and SPM archives")
+
 message(STATUS "CalculiX: full-static MSYS2 build, libdir=${CCX_STATIC_LIBDIR}")
+message(STATUS "CalculiX: static PaStiX, libdir=${CCX_STATIC_PASTIX_LIBDIR}")
+
+if(NOT EXISTS "${CCX_STATIC_PASTIX_PREFIX}/include/pastix.h" OR
+   NOT EXISTS "${CCX_STATIC_PASTIX_PREFIX}/include/spm.h")
+  message(FATAL_ERROR "Matching PaStiX/SPM headers not found under CCX_STATIC_PASTIX_PREFIX")
+endif()
+target_include_directories(ccx BEFORE PUBLIC "${CCX_STATIC_PASTIX_PREFIX}/include")
 
 target_include_directories(ccx PUBLIC
   "${CCX_STATIC_PREFIX}/include"
@@ -51,19 +70,43 @@ set(_ccx_win_archive_names
 
 set(_ccx_win_archives "")
 foreach(_name IN LISTS _ccx_win_archive_names)
-  set(_path "${CCX_STATIC_LIBDIR}/lib${_name}.a")
+  if(_name MATCHES "^(pastix|pastix_kernels|spm)$")
+    set(_path "${CCX_STATIC_PASTIX_LIBDIR}/lib${_name}.a")
+  else()
+    set(_path "${CCX_STATIC_LIBDIR}/lib${_name}.a")
+  endif()
   if(NOT EXISTS "${_path}")
     message(FATAL_ERROR "Missing required static archive: ${_path}")
   endif()
   list(APPEND _ccx_win_archives "${_path}")
 endforeach()
 
+# The stock MSYS2 PaStiX archive may depend on StarPU, which in turn can
+# depend on OpenCL and other DLLs. Reject this dependency at configure time
+# rather than silently adding import libraries to the full-static profile.
+execute_process(
+  COMMAND "${CMAKE_NM}" -u "${CCX_STATIC_PASTIX_LIBDIR}/libpastix.a"
+  RESULT_VARIABLE _ccx_pastix_nm_result
+  OUTPUT_VARIABLE _ccx_pastix_undefined
+  ERROR_VARIABLE _ccx_pastix_nm_error
+)
+if(NOT _ccx_pastix_nm_result STREQUAL "0")
+  message(FATAL_ERROR "Cannot inspect static PaStiX archive: ${_ccx_pastix_nm_error}")
+endif()
+if(_ccx_pastix_undefined MATCHES "pastix_starpu_init|pastix_starpu_finalize|starpu_sparse_matrix_init")
+  message(FATAL_ERROR
+    "Static PaStiX requires StarPU. For a self-contained CalculiX executable, "
+    "build PaStiX 6.4.0 with PASTIX_WITH_STARPU=OFF and "
+    "set CCX_STATIC_PASTIX_PREFIX to that installation (see INSTALL.md).")
+endif()
+unset(_ccx_pastix_undefined)
+
 # Detect a 64-bit PaStiX header with a 32-bit CalculiX before linking.
 # Keep compile test self-contained: no PaStiX function calls are required.
 include(CheckCSourceCompiles)
 unset(CCX_PASTIX_INT32_HEADER CACHE)
 set(_ccx_saved_required_includes "${CMAKE_REQUIRED_INCLUDES}")
-set(CMAKE_REQUIRED_INCLUDES "${CCX_STATIC_PREFIX}/include")
+set(CMAKE_REQUIRED_INCLUDES "${CCX_STATIC_PASTIX_PREFIX}/include;${CCX_STATIC_PREFIX}/include")
 check_c_source_compiles(
   "#include <pastix.h>\n_Static_assert(sizeof(pastix_int_t) == 4, \"PaStiX must use 32-bit indices\");\nint main(void) {return 0;}\n"
   CCX_PASTIX_INT32_HEADER)

@@ -31,15 +31,27 @@ The executable is `build/ucrt64-lp64/CalculiX.exe`.
 
 ### Static dependencies (SPOOLES and PaStiX)
 
-Install PaStiX 6.4.0 with 32-bit integer indices and its static dependencies.
-The static profile expects the archives provided by the UCRT64 packages (including
-PaStiX, SPM, METIS, SCOTCH, hwloc, libltdl and zlib):
+Install the static dependencies (including METIS, SCOTCH, hwloc, libltdl and
+zlib). The MSYS2 PaStiX package can be built with StarPU support, which brings
+additional dependencies such as OpenCL. For this self-contained profile use
+PaStiX 6.4.0 built with 32-bit indices and its internal CPU scheduler, without
+StarPU, PaRSEC, MPI or CUDA. This does not disable multithreaded CPU PaStiX.
 
 ```sh
-pacman -S --needed mingw-w64-ucrt-x86_64-pastix
-cmake --preset ucrt64-static-lp64
+pacman -S --needed curl tar mingw-w64-ucrt-x86_64-pastix \
+  mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-libtool \
+  mingw-w64-ucrt-x86_64-zlib
+bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static"
+cmake --preset ucrt64-static-lp64 \
+  -DCCX_STATIC_PASTIX_PREFIX="$(cygpath -am "$PWD/deps/pastix-static")"
 cmake --build --preset ucrt64-static-lp64 --parallel
 ```
+
+The helper builds the versioned Inria release into a separate prefix, without
+replacing the MSYS2 package. If you already have a compatible static LP64 PaStiX
+build without StarPU, point `CCX_STATIC_PASTIX_PREFIX` to it instead.
+`CCX_STATIC_PASTIX_LIBDIR` can override its library directory. CMake rejects
+PaStiX archives that require StarPU in this profile rather than importing a DLL.
 
 `CCX_FULL_STATIC=ON` currently requires GCC/gfortran, LP64, SPOOLES and
 PaStiX 6.4.0. It does not support ILP64, PaStiX4CalculiX or MKL as the BLAS/LAPACK
@@ -67,6 +79,7 @@ matching oneMKL headers and runtime import library:
 
 ```sh
 cmake --preset ucrt64-pardiso-lp64 \
+  -DCCX_STATIC_PASTIX_PREFIX="$(cygpath -am "$PWD/deps/pastix-static")" \
   -DCCX_PARDISO_INCLUDE_DIR=C:/path/to/mkl/include \
   -DCCX_PARDISO_LINK_LIBRARY=C:/path/to/mkl/lib/mkl_rt.lib
 cmake --build --preset ucrt64-pardiso-lp64 --parallel
