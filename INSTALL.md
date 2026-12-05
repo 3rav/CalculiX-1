@@ -6,6 +6,41 @@ Building with make requires manual adjustment of `src/Makefile` to set the corre
 
 CMake supports Linux and includes Windows build profiles for MSYS2 UCRT64 (MinGW-w64 GCC and gfortran). CMake will automatically discover dependencies for the standard build if they are installed to standard paths.
 
+## Continuous integration and releases
+
+Ordinary pushes to branches and pull requests run only the Windows
+`ucrt64-lp64` dynamic I4 build (SPOOLES), including its analytical test.
+The **Build and publish release** workflow runs all five Windows presets and
+the Linux GNU LP64 build, with the existing solver, import and ILP64 ABI
+checks. Run it manually from Actions to test/package a snapshot without
+publishing a release (manual dispatch requires the workflow on the default
+branch). Linux can also be run manually.
+
+To publish, create a version tag on the intended, reviewed commit containing
+these workflows, then push the tag. Replace the illustrative version below:
+
+```sh
+git tag -a v2.23.0 -m "CalculiX v2.23.0"
+git push origin v2.23.0
+```
+
+The tag starts the full matrix. Only after every build and test succeeds,
+GitHub Actions checks that all six archives exist, validates them, generates
+`SHA256SUMS.txt`, and creates the GitHub Release with the binary assets and
+generated release notes. Manual runs never publish. A tag containing a
+hyphen produces a prerelease. Do not pre-create a published release for the
+same tag; the workflow creates the release itself.
+
+The Windows static packages need only system DLLs. The dynamic I4 package
+requires the matching UCRT64 runtime packages, and the PARDISO variants
+require matching Intel oneMKL runtime DLLs (not redistributed in these
+archives). Linux requires matching Ubuntu 24.04 runtime packages.
+Each archive includes the tested executable, license, build instructions and
+dependency/build information. Debug symbols in I8 are retained so the
+published executable is the exact one tested. Before distributing binaries,
+ensure that applicable third-party license notices and corresponding source
+obligations are met for the selected dependencies.
+
 ## Windows (MSYS2 UCRT64)
 
 Run the following commands in the **UCRT64** shell (not the MSYS shell).

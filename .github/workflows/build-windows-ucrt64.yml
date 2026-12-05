@@ -2,22 +2,16 @@ name: Windows UCRT64 CMake
 
 on:
   push:
-    paths:
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - 'cmake/**'
-      - 'src/**'
-      - 'test/ci/**'
-      - '.github/workflows/build-windows-ucrt64.yml'
+    branches:
+      - '**'
   pull_request:
-    paths:
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - 'cmake/**'
-      - 'src/**'
-      - 'test/ci/**'
-      - '.github/workflows/build-windows-ucrt64.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      full:
+        description: Build and package all five Windows profiles
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [ucrt64-lp64, ucrt64-static-lp64, ucrt64-pardiso-lp64, ucrt64-static-ilp64, ucrt64-pardiso-ilp64]
+        preset: ${{ fromJSON(inputs.full && '["ucrt64-lp64","ucrt64-static-lp64","ucrt64-pardiso-lp64","ucrt64-static-ilp64","ucrt64-pardiso-ilp64"]' || '["ucrt64-lp64"]') }}
     defaults:
       run:
         shell: msys2 {0}
@@ -65,6 +59,7 @@ jobs:
           gfortran --version
           cmake --version
           pacman -Q > packages.txt
+          echo "CCX_UCRT_BIN=$(cygpath -aw "$MINGW_PREFIX/bin")" >> "$GITHUB_ENV"
       - name: Set up Python for oneMKL
         if: startsWith(matrix.preset, 'ucrt64-pardiso-')
         uses: actions/setup-python@v5
@@ -180,6 +175,16 @@ jobs:
           # The GitHub Actions pwsh wrapper propagates LASTEXITCODE by default.
           # Only after verifying the exact expected exit status, return success.
           exit 0
+      - name: Verify dynamic I4 SPOOLES numerical result
+        if: matrix.preset == 'ucrt64-lp64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath $env:CCX_UCRT_BIN)) {
+            throw 'Cannot locate UCRT64 runtime directory'
+          }
+          $env:PATH = "$env:CCX_UCRT_BIN;$env:SystemRoot\System32;$env:SystemRoot"
+          ./test/ci/check-static-solvers.ps1 -Executable build/ucrt64-lp64/CalculiX.exe -OutputDirectory build/solver-tests -Solvers SPOOLES
       - name: Verify ILP64 library ABI at runtime
         if: endsWith(matrix.preset, '-ilp64')
         run: |
@@ -242,10 +247,27 @@ jobs:
             build/${{ matrix.preset }}/CMakeCache.txt
             build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: warn
-      - name: Upload tested executable
-        if: success() && matrix.preset != 'ucrt64-lp64'
+      - name: Package tested Windows executable
+        if: success() && inputs.full
+        run: |
+          set -euo pipefail
+          preset='${{ matrix.preset }}'
+          case "$preset" in
+            ucrt64-lp64)          variant=i4-dynamic; runtime='Requires MSYS2 UCRT64 runtime packages: mingw-w64-ucrt-x86_64-gcc-libs, mingw-w64-ucrt-x86_64-gcc-libgfortran, mingw-w64-ucrt-x86_64-openblas, mingw-w64-ucrt-x86_64-arpack, mingw-w64-ucrt-x86_64-spooles. Use the UCRT64 shell or add its bin directory to PATH. SPOOLES only.' ;;
+            ucrt64-static-lp64)   variant=i4-static; runtime='Only Windows system DLLs required. SPOOLES and PaStiX.' ;;
+            ucrt64-pardiso-lp64)  variant=i4-pardiso; runtime='Requires Intel oneMKL 2025.3.1 runtime DLLs on PATH. Set MKL_INTERFACE_LAYER=LP64 and MKL_THREADING_LAYER=SEQUENTIAL. SPOOLES, PaStiX and PARDISO.' ;;
+            ucrt64-static-ilp64)  variant=i8-static; runtime='Only Windows system DLLs required. PaStiX ILP64, double precision.' ;;
+            ucrt64-pardiso-ilp64) variant=i8-pardiso; runtime='Requires Intel oneMKL 2025.3.1 runtime DLLs on PATH. Set MKL_INTERFACE_LAYER=ILP64 and MKL_THREADING_LAYER=SEQUENTIAL. PaStiX ILP64 and PARDISO.' ;;
+            *) exit 1 ;;
+          esac
+          mkdir -p release/stage
+          cp "build/$preset/CalculiX.exe" LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release/stage/
+          printf '%s\n' "CalculiX Windows x86_64 ($variant)" "$runtime" "Commit: $GITHUB_SHA" "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" "See INSTALL.md for build instructions and validation limits. Third-party runtime DLLs are not bundled." > release/stage/README.txt
+          (cd release/stage && cmake -E tar cf "../CalculiX-windows-x86_64-$variant.zip" --format=zip CalculiX.exe LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt README.txt)
+      - name: Upload release package
+        if: success() && inputs.full
         uses: actions/upload-artifact@v4
         with:
-          name: CalculiX-${{ matrix.preset }}
-          path: build/${{ matrix.preset }}/CalculiX.exe
+          name: release-windows-${{ matrix.preset }}
+          path: release/*.zip
           if-no-files-found: error
