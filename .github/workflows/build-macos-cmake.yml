@@ -12,15 +12,26 @@ permissions:
 
 jobs:
   gnu-lp64:
-    runs-on: macos-15
+    name: GNU LP64 (macOS ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      CCX_MACOS_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
       - name: Install native Homebrew dependencies
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = "$CCX_MACOS_ARCH"
           brew install gcc cmake ninja arpack openblas
           command -v pwsh
           brew list --versions > packages-macos.txt
@@ -29,7 +40,7 @@ jobs:
       - name: Build checksum-verified SPOOLES 2.2
         shell: bash
         run: bash cmake/build-spooles-macos.sh "$RUNNER_TEMP/spooles"
-      - name: Configure GNU LP64 on Apple Silicon
+      - name: Configure native GNU LP64
         shell: bash
         run: |
           set -euo pipefail
@@ -51,7 +62,7 @@ jobs:
           arpack="$(brew --prefix arpack)"
           cmake --preset gnu-lp64 -G Ninja \
             -DCMAKE_C_COMPILER="$cc" -DCMAKE_Fortran_COMPILER="$fc" \
-            -DCMAKE_C_STANDARD=17 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_C_STANDARD=17 -DCMAKE_OSX_ARCHITECTURES="$CCX_MACOS_ARCH" \
             -DCMAKE_PREFIX_PATH="$blas;$arpack" -DBLA_VENDOR=OpenBLAS \
             -DARPACK_LIBRARY_DIR="$arpack/lib/libarpack.dylib" \
             -DSPOOLES_LIBRARY_DIR="$RUNNER_TEMP/spooles/spooles.a" \
@@ -64,7 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           file build/gnu-lp64/CalculiX | tee macos-binary.txt
-          grep -q arm64 macos-binary.txt
+          test "$(lipo -archs build/gnu-lp64/CalculiX)" = "$CCX_MACOS_ARCH"
           otool -L build/gnu-lp64/CalculiX | tee macos-runtime.txt
       - name: Run analytical SPOOLES test
         shell: pwsh
@@ -74,7 +85,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: diagnostics-macos-arm64-gnu-lp64
+          name: diagnostics-macos-${{ matrix.arch }}-gnu-lp64
           path: |
             packages-macos.txt
             macos-binary.txt

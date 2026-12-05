@@ -8,10 +8,11 @@ CMake supports Linux and macOS and includes Windows build profiles for MSYS2 UCR
 
 ## Continuous integration and releases
 
-Ordinary pushes to branches and pull requests run three I4 (LP64) builds:
-Windows UCRT64 x86_64, Ubuntu 24.04 x86_64 and macOS 15 Apple Silicon
-(arm64). All three run the same analytical SPOOLES test. The macOS job
-uses Homebrew GCC/gfortran, OpenBLAS and ARPACK, with SPOOLES 2.2 built
+Ordinary pushes to branches and pull requests run four I4 (LP64) builds:
+Windows UCRT64 x86_64, Ubuntu 24.04 x86_64, macOS 15 Apple Silicon (arm64)
+and macOS 15 Intel (x86_64). All four run the same analytical SPOOLES test.
+Both macOS jobs verify the native Mach-O architecture and use
+Homebrew GCC/gfortran, OpenBLAS and ARPACK, with SPOOLES 2.2 built
 from a checksum-verified Netlib source archive. Only SPOOLES is linked
 statically on macOS; this is not a distributable static build.
 The **Build and publish release** workflow runs all five Windows presets and
