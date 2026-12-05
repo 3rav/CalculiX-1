@@ -639,7 +639,12 @@ jobs:
           test -s release/stage/CalculiX.exe
           cp LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release-sizes.txt release/stage/
           printf '%s\n' "CalculiX Windows x86_64 ($variant)" "$runtime" "Commit: $GITHUB_SHA" "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" "The executable has been stripped of debug information and retested. I8 debug symbols are available separately in Actions. See INSTALL.md for build instructions and validation limits. Third-party runtime DLLs are not bundled." > release/stage/README.txt
-          (cd release/stage && cmake -E tar cf "../CalculiX-windows-x86_64-$variant.zip" --format=zip CalculiX.exe LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release-sizes.txt README.txt)
+          files=(CalculiX.exe LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release-sizes.txt README.txt)
+          if [[ "$preset" == ucrt64-pardiso-* ]]; then
+            cp mkl-packages.txt mkl-runtime.txt mkl-install-report.json release/stage/
+            files+=(mkl-packages.txt mkl-runtime.txt mkl-install-report.json)
+          fi
+          (cd release/stage && cmake -E tar cf "../CalculiX-windows-x86_64-$variant.zip" --format=zip "${files[@]}")
       - name: Upload release package
         if: success() && inputs.full
         uses: actions/upload-artifact@v4
