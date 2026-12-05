@@ -10,6 +10,12 @@ curl --fail --location --retry 3 https://www.netlib.org/linalg/spooles/spooles.2
 printf '%s  %s\n' a84559a0e987a1e423055ef4fdf3035d55b65bbe4bf915efaa1a35bef7f8c5dd "$archive" | shasum -a 256 -c -
 tar -xzf "$archive" -C "$prefix"
 test -f "$prefix/SPOOLES.h"
+# Recursive legacy makefiles include Make.inc and do not reliably propagate CC.
+sed -i '' 's|/usr/lang-4.0/bin/cc|/usr/bin/clang|g' "$prefix/Make.inc"
+if grep -q '/usr/lang-4.0/bin/cc' "$prefix/Make.inc"; then
+  echo 'Legacy compiler path remains in Make.inc' >&2
+  exit 1
+fi
 # Netlib's global makefile references a nonexistent source file on macOS.
 sed -i '' 's/drawTree\.c/tree.c/g' "$prefix/Tree/src/makeGlobalLib"
 # IVinit takes an integer, not a null pointer.
