@@ -33,6 +33,12 @@ cmake -S src -B build -G Ninja \
   -DPASTIX_WITH_FORTRAN=OFF \
   -DBLA_SIZEOF_INTEGER=4
 cmake --build build --parallel 4
+
+# SPM 6.4.0's generated install script can contain native Windows
+# separators in the paths of its generated precision headers. CMake
+# interprets \s as an invalid escape. Normalize only these header paths,
+# not arbitrary escape sequences elsewhere in the install script.
+sed -i 's@/include\\spm\\@/include/spm/@g' build/spm/cmake_install.cmake
 cmake --install build
 for archive in pastix pastix_kernels spm; do
   test -f "$prefix/lib/lib$archive.a"
