@@ -134,8 +134,15 @@ objdump -p build/ucrt64-pardiso-lp64/CalculiX.exe | grep 'DLL Name:'
 Use the actual import library (`mkl_rt.lib` or `libmkl_rt.dll.a`), not a static
 MKL archive. Make the matching oneMKL runtime DLLs available at execution time.
 The mixed executable requires these DLLs even when another solver is selected.
-The CI build with oneMKL 2025.3.1 directly imports `mkl_rt.2.dll` in addition
-to Windows system DLLs; oneMKL may load other runtime DLLs itself.
+Each full release run resolves the latest stable compatible oneMKL packages
+from PyPI on Windows x86_64, without a hard-coded MKL version. The resolved
+version must be identical for mkl, mkl-devel and mkl-include, and is shared
+by both PARDISO presets. If the resolution or any solver test fails, no
+release is published. The actual installed versions, runtime DLL names and
+pip installation report are included in each PARDISO archive. The executable
+imports one versioned mkl_rt DLL in addition to Windows system DLLs;
+oneMKL may load other runtime DLLs itself. Use the runtime version recorded
+in the archive, not an arbitrary newer or older DLL.
 Before running it, select the LP64 interface and sequential MKL threading:
 
 ```sh
