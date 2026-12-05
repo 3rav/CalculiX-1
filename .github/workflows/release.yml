@@ -40,7 +40,19 @@ jobs:
             $versions += $matches[0].metadata.version
           }
           $unique = @($versions | Sort-Object -Unique)
-          if ($unique.Count -ne 1 -or $unique[0] -notmatch '^\d+(\.\d+)+ ./.github/workflows/build-windows-ucrt64.yml
+          if ($unique.Count -ne 1 -or $unique[0] -notmatch '^\d+(\.\d+)+$') { throw "Inconsistent or non-stable oneMKL package versions: $versions" }
+          "version=$($unique[0])" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved oneMKL version: $($unique[0])"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mkl-resolution
+          path: mkl-resolution.json
+          if-no-files-found: error
+          overwrite: true
+
+  windows:
+    needs: resolve-mkl
+    uses: ./.github/workflows/build-windows-ucrt64.yml
     with:
       full: true
       mkl_version: ${{ needs.resolve-mkl.outputs.version }}
