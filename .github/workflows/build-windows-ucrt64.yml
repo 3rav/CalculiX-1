@@ -9,6 +9,7 @@ on:
       - 'CMakePresets.json'
       - 'cmake/**'
       - 'src/**'
+      - 'test/ci/**'
       - '.github/workflows/build-windows-ucrt64.yml'
   workflow_dispatch:
 
@@ -100,11 +101,22 @@ jobs:
           }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $exe = (Resolve-Path 'build/ucrt64-static-lp64/CalculiX.exe').Path
+          # CalculiX -v calls stop(), which uses exit(201) in src/stop.f.
+          # Capture the native exit status explicitly; do not treat it as a PowerShell error.
+          $PSNativeCommandUseErrorActionPreference = $false
           $version = & $exe -v 2>&1 | Out-String
+          $versionExit = $LASTEXITCODE
           $version
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch 'Version') {
+          Write-Host "Version command exit code: $versionExit"
+          if ($versionExit -ne 201 -or $version -notmatch 'This is Version') {
             throw 'Static executable failed the version smoke test'
           }
+      - name: Verify static SPOOLES and PaStiX numerical results
+        if: matrix.preset == 'ucrt64-static-lp64'
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          ./test/ci/check-static-solvers.ps1 -Executable build/ucrt64-static-lp64/CalculiX.exe -OutputDirectory build/solver-tests
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -115,6 +127,7 @@ jobs:
             pe-imports.txt
             dll-imports.txt
             link-command.txt
+            build/solver-tests/**
             build/${{ matrix.preset }}/CalculiX.map
             build/${{ matrix.preset }}/CMakeCache.txt
             build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
