@@ -46,6 +46,60 @@ echo '891d426188eed56c1075fb34d2d80132593a1536ffc05cf333567f68a4811e55  pastix-6
 mkdir src
 tar -xf pastix-6.4.0.tar.gz -C src --strip-components=1
 
+if [[ "$index_bytes" == 8 ]]; then
+  # The release ships fallback CBLAS declarations in its own include
+  # directories. With Windows x64 (LLP64), both int and long are 32-bit;
+  # even a 64-bit PaStiX index is narrowed if a BLAS prototype says int.
+  # Use the declarations from the exact OpenBLAS64 installation instead
+  # of casting individual TRSM arguments or changing the installed SDK.
+  # Do the same for bundled SPM and its LAPACKE declarations.
+  test -f "$MINGW_PREFIX/include/openblas64/cblas.h"
+  test -f "$MINGW_PREFIX/include/openblas64/lapacke.h"
+  for dir in src/include src/spm/include; do
+    test -f "$dir/cblas.h"
+    test -f "$dir/lapacke.h"
+    echo "Original CBLAS TRSM declaration ($dir):"
+    grep -A4 -m1 'cblas_dtrsm(' "$dir/cblas.h"
+    cat > "$dir/cblas.h" <<'EOF'
+#ifndef CCX_PASTIX_OPENBLAS64_CBLAS_H
+#define CCX_PASTIX_OPENBLAS64_CBLAS_H
+#include <openblas64/cblas.h>
+_Static_assert(sizeof(blasint) == 8, "OpenBLAS CBLAS ABI must be ILP64");
+#endif
+EOF
+    cat > "$dir/lapacke.h" <<'EOF'
+#ifndef CCX_PASTIX_OPENBLAS64_LAPACKE_H
+#define CCX_PASTIX_OPENBLAS64_LAPACKE_H
+#ifndef LAPACK_ILP64
+#define LAPACK_ILP64
+#endif
+#include <openblas64/lapacke.h>
+_Static_assert(sizeof(lapack_int) == 8, "OpenBLAS LAPACKE ABI must be ILP64");
+#endif
+EOF
+    # Compile an ABI probe through the same local header names used by
+    # PaStiX and SPM. Explicitly check the full DTRSM and STRSM signatures,
+    # including dimensions passed in 64-bit Windows argument slots.
+    cat > abi-header-check.c <<'EOF'
+#include "cblas.h"
+#include "lapacke.h"
+typedef void (*dtrsm_t)(CBLAS_ORDER, CBLAS_SIDE, CBLAS_UPLO,
+                       CBLAS_TRANSPOSE, CBLAS_DIAG, blasint, blasint,
+                       double, const double *, blasint, double *, blasint);
+typedef void (*strsm_t)(CBLAS_ORDER, CBLAS_SIDE, CBLAS_UPLO,
+                       CBLAS_TRANSPOSE, CBLAS_DIAG, blasint, blasint,
+                       float, const float *, blasint, float *, blasint);
+_Static_assert(__builtin_types_compatible_p(__typeof__(&cblas_dtrsm), dtrsm_t),
+               "Incorrect CBLAS DTRSM declaration");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&cblas_strsm), strsm_t),
+               "Incorrect CBLAS STRSM declaration");
+int main(void) { return 0; }
+EOF
+    gcc -std=c11 -I"$dir" -DLAPACK_ILP64 -fsyntax-only abi-header-check.c
+    echo "PASS: $dir CBLAS/LAPACKE ILP64 headers and TRSM prototypes"
+  done
+fi
+
 cmake -S src -B build -G Ninja \
   -DCMAKE_C_COMPILER=gcc -DCMAKE_Fortran_COMPILER=gfortran \
   -DCMAKE_BUILD_TYPE="${CCX_PASTIX_BUILD_TYPE:-Release}" \
@@ -59,6 +113,20 @@ cmake -S src -B build -G Ninja \
   -DPASTIX_WITH_FORTRAN=OFF \
   -DBLA_SIZEOF_INTEGER="$index_bytes" "${blas_args[@]}"
 cmake --build build --parallel 4
+
+if [[ "$index_bytes" == 8 ]]; then
+  # Inspect actual compiled dependencies, not just CMake's library search.
+  # Fail if the generated triangular-solve kernels did not use OpenBLAS64.
+  ninja -C build -t deps | tr '\\' '/' > compiler-dependencies.txt
+  for precision in s d; do
+    awk -v kernel="solve_${precision}trsmsp.c" '
+      /^[^[:space:]]/ { active = index($0, kernel) != 0 }
+      active && /\/openblas64\/cblas\.h$/ { found = 1 }
+      END { exit !found }
+    ' compiler-dependencies.txt
+    echo "PASS: PaStiX ${precision}TRSM compiled with OpenBLAS64 CBLAS"
+  done
+fi
 
 # The SPM bundled with PaStiX 6.4.0 has a generated install script that can contain native Windows
 # separators in the paths of its generated precision headers. CMake

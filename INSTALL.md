@@ -139,8 +139,12 @@ multi-threaded SCOTCH ordering while retaining multi-threaded PaStiX factorizati
 and solve. The Windows static I8 profile also forces PaStiX double precision
 (`IPARM_MIXED=0`) to avoid a crash observed in the mixed-precision triangular
 solve with OpenBLAS64. I4 retains the original mixed-precision behavior.
-CI verifies the selected precision, the linked OpenBLAS64 triangular solves,
-ARPACK64 eigenproblem and SCOTCH64 ordering at runtime.
+The I8 helper uses the OpenBLAS64 CBLAS and LAPACKE headers in place of
+the fallback headers bundled with PaStiX and SPM, and checks their integer
+widths and TRSM prototypes. This avoids mixing 32-bit BLAS declarations
+with 64-bit BLAS binaries on Windows (LLP64). CI verifies the actual
+compiler header dependencies, the selected precision, the linked OpenBLAS64
+triangular solves, ARPACK64 eigenproblem and SCOTCH64 ordering at runtime.
 
 ## 1. Prerequisites
 
