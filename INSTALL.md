@@ -134,7 +134,7 @@ objdump -p build/ucrt64-pardiso-lp64/CalculiX.exe | grep 'DLL Name:'
 Use the actual import library (`mkl_rt.lib` or `libmkl_rt.dll.a`), not a static
 MKL archive. Make the matching oneMKL runtime DLLs available at execution time.
 The mixed executable requires these DLLs even when another solver is selected.
-The CI build with oneMKL 2025.3.1 directly imports `mkl_rt.2.dll` in addition
+The CI build pins oneMKL 2026.2.2 and checks that it directly imports `mkl_rt.2.dll` in addition
 to Windows system DLLs; oneMKL may load other runtime DLLs itself.
 Before running it, select the LP64 interface and sequential MKL threading:
 

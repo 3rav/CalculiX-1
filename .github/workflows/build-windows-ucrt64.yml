@@ -33,7 +33,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
-            curl tar
+            curl tar diffutils
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-gcc-fortran
             mingw-w64-ucrt-x86_64-cmake
@@ -71,8 +71,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $prefix = Join-Path $PWD 'deps/mkl'
-          python -m pip install --only-binary=:all: --ignore-installed --prefix "$prefix" mkl==2025.3.1 mkl-devel==2025.3.1 mkl-include==2025.3.1
+          python -m pip install --only-binary=:all: --ignore-installed --prefix "$prefix" mkl==2026.2.2 mkl-devel==2026.2.2 mkl-include==2026.2.2
           if ($LASTEXITCODE -ne 0) { throw 'oneMKL installation failed' }
+          Get-ChildItem -LiteralPath $prefix -Recurse -Directory -Filter '*.dist-info' | Select-Object -ExpandProperty Name | Sort-Object | Tee-Object -FilePath mkl-packages.txt
           $headers = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter mkl_service.h)
           $imports = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter mkl_rt.lib)
           $runtime = @(Get-ChildItem -LiteralPath $prefix -Recurse -File | Where-Object Name -Match '^mkl_rt(?:[.]\d+)?[.]dll$')
@@ -305,6 +306,7 @@ jobs:
           name: diagnostics-${{ matrix.preset }}
           path: |
             packages.txt
+            mkl-packages.txt
             pe-imports.txt
             dll-imports.txt
             link-command.txt
@@ -327,9 +329,9 @@ jobs:
           case "$preset" in
             ucrt64-lp64)          variant=i4-dynamic; runtime='Requires MSYS2 UCRT64 runtime packages: mingw-w64-ucrt-x86_64-gcc-libs, mingw-w64-ucrt-x86_64-libgfortran, mingw-w64-ucrt-x86_64-openblas, mingw-w64-ucrt-x86_64-arpack, mingw-w64-ucrt-x86_64-spooles. Use the UCRT64 shell or add its bin directory to PATH. SPOOLES only.' ;;
             ucrt64-static-lp64)   variant=i4-static; runtime='Only Windows system DLLs required. SPOOLES and PaStiX.' ;;
-            ucrt64-pardiso-lp64)  variant=i4-pardiso; runtime='Requires Intel oneMKL 2025.3.1 runtime DLLs on PATH. Set MKL_INTERFACE_LAYER=LP64 and MKL_THREADING_LAYER=SEQUENTIAL. SPOOLES, PaStiX and PARDISO.' ;;
+            ucrt64-pardiso-lp64)  variant=i4-pardiso; runtime='Requires Intel oneMKL 2026.2.2 runtime DLLs on PATH. Set MKL_INTERFACE_LAYER=LP64 and MKL_THREADING_LAYER=SEQUENTIAL. SPOOLES, PaStiX and PARDISO.' ;;
             ucrt64-static-ilp64)  variant=i8-static; runtime='Only Windows system DLLs required. PaStiX ILP64, double precision.' ;;
-            ucrt64-pardiso-ilp64) variant=i8-pardiso; runtime='Requires Intel oneMKL 2025.3.1 runtime DLLs on PATH. Set MKL_INTERFACE_LAYER=ILP64 and MKL_THREADING_LAYER=SEQUENTIAL. PaStiX ILP64 and PARDISO.' ;;
+            ucrt64-pardiso-ilp64) variant=i8-pardiso; runtime='Requires Intel oneMKL 2026.2.2 runtime DLLs on PATH. Set MKL_INTERFACE_LAYER=ILP64 and MKL_THREADING_LAYER=SEQUENTIAL. PaStiX ILP64 and PARDISO.' ;;
             *) exit 1 ;;
           esac
           mkdir -p release/stage
