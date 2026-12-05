@@ -136,7 +136,10 @@ cmake -S src -B build -G Ninja \
   -DPASTIX_ORDERING_METIS="$metis" -DPASTIX_WITH_EXTERNAL_SPM=OFF \
   -DPASTIX_WITH_FORTRAN=OFF \
   -DBLA_SIZEOF_INTEGER="$index_bytes" "${blas_args[@]}"
-cmake --build build --parallel 4
+# Only the three archives are needed by CalculiX. The upstream example
+# and test targets are included in ALL even with BUILD_TESTING=OFF.
+cmake --build build --parallel 4 --target pastix pastix_kernels spm
+echo "PASS: required PaStiX, PaStiX kernels and SPM archives built"
 
 if [[ "$index_bytes" == 8 ]]; then
   # Inspect actual compiled dependencies, not just CMake's library search.
@@ -157,6 +160,20 @@ fi
 # interprets \s as an invalid escape. Normalize only these header paths,
 # not arbitrary escape sequences elsewhere in the install script.
 sed -i 's@/include\\spm\\@/include/spm/@g' build/spm/cmake_install.cmake
+# The top-level install scripts normally recurse into examples which have
+# deliberately not been built. Exclude only the example/test subdirectory
+# install scripts from this private install, retaining library/header/export
+# rules and all other installation diagnostics.
+for script in build/cmake_install.cmake build/spm/cmake_install.cmake; do
+  test -f "$script"
+  sed -i -E '/^[[:space:]]*include\("[^"]*\/(example|examples|test|tests)\/cmake_install\.cmake"\)[[:space:]]*$/d' "$script"
+done
+# Ensure no example/test install recursion remains at these two levels.
+if grep -nE 'include\("[^"]*\/(example|examples|test|tests)\/cmake_install\.cmake"' \
+    build/cmake_install.cmake build/spm/cmake_install.cmake; then
+  echo "Unexpected PaStiX example/test install rule" >&2
+  exit 1
+fi
 cmake --install build
 for archive in pastix pastix_kernels spm; do
   test -f "$prefix/lib/lib$archive.a"

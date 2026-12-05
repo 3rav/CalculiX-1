@@ -145,7 +145,10 @@ widths and TRSM prototypes. This avoids mixing 32-bit BLAS declarations
 with 64-bit BLAS binaries on Windows (LLP64). The helper also corrects the
 randomized QR kernels' four-element LARNV seed arrays to use `lapack_int`
 and treats incompatible pointer types as errors. CI checks the LARNV seed
-update and surrounding memory guards. CI verifies the actual
+update and surrounding memory guards. The helper builds only the required
+`pastix`, `pastix_kernels` and `spm` library targets, excluding upstream
+example and test executables from the private installation. CalculiX CI
+still runs its own numerical and ABI tests. CI verifies the actual
 compiler header dependencies, the selected precision, the linked OpenBLAS64
 triangular solves, ARPACK64 eigenproblem and SCOTCH64 ordering at runtime.
 
