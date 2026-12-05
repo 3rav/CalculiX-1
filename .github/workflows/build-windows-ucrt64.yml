@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [ucrt64-lp64, ucrt64-static-lp64, ucrt64-pardiso-lp64]
+        preset: [ucrt64-lp64, ucrt64-static-lp64, ucrt64-pardiso-lp64, ucrt64-static-ilp64, ucrt64-pardiso-ilp64]
     defaults:
       run:
         shell: msys2 {0}
@@ -45,13 +45,18 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-binutils
-            mingw-w64-ucrt-x86_64-openblas
-            mingw-w64-ucrt-x86_64-arpack
-            mingw-w64-ucrt-x86_64-spooles
-            mingw-w64-ucrt-x86_64-pastix
+            mingw-w64-ucrt-x86_64-hwloc
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-libtool
             mingw-w64-ucrt-x86_64-zlib
+      - name: Install matching numerical dependencies
+        run: |
+          set -euo pipefail
+          if [[ '${{ matrix.preset }}' == *-ilp64 ]]; then
+            pacman --noconfirm --needed -S mingw-w64-ucrt-x86_64-openblas64 mingw-w64-ucrt-x86_64-arpack64 mingw-w64-ucrt-x86_64-scotch64 mingw-w64-ucrt-x86_64-bzip2 mingw-w64-ucrt-x86_64-xz
+          else
+            pacman --noconfirm --needed -S mingw-w64-ucrt-x86_64-openblas mingw-w64-ucrt-x86_64-arpack mingw-w64-ucrt-x86_64-spooles mingw-w64-ucrt-x86_64-pastix
+          fi
       - name: Record toolchain and package versions
         run: |
           set -euo pipefail
@@ -61,12 +66,12 @@ jobs:
           cmake --version
           pacman -Q > packages.txt
       - name: Set up Python for oneMKL
-        if: matrix.preset == 'ucrt64-pardiso-lp64'
+        if: startsWith(matrix.preset, 'ucrt64-pardiso-')
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install Intel oneMKL for mixed build
-        if: matrix.preset == 'ucrt64-pardiso-lp64'
+        if: startsWith(matrix.preset, 'ucrt64-pardiso-')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -88,7 +93,9 @@ jobs:
       - name: Build static CPU-only PaStiX
         if: matrix.preset != 'ucrt64-lp64'
         run: |
-          bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static"
+          index_bytes=4
+          if [[ '${{ matrix.preset }}' == *-ilp64 ]]; then index_bytes=8; fi
+          bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static" "$index_bytes"
       - name: Configure
         run: |
           set -euo pipefail
@@ -98,7 +105,7 @@ jobs:
             args+=("-DCCX_STATIC_PASTIX_PREFIX=$(cygpath -am "$PWD/deps/pastix-static")")
             args+=("-DCMAKE_EXE_LINKER_FLAGS=-Wl,-Map,CalculiX.map")
           fi
-          if [[ "$preset" == ucrt64-pardiso-lp64 ]]; then
+          if [[ "$preset" == ucrt64-pardiso-* ]]; then
             args+=("-DCCX_PARDISO_INCLUDE_DIR=$CCX_MKL_INCLUDE")
             args+=("-DCCX_PARDISO_LINK_LIBRARY=$CCX_MKL_IMPORT")
           fi
@@ -121,7 +128,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $mixed = '${{ matrix.preset }}' -eq 'ucrt64-pardiso-lp64'
+          $mixed = '${{ matrix.preset }}' -like 'ucrt64-pardiso-*'
+          $ilp64 = '${{ matrix.preset }}' -like '*-ilp64'
           $mklImports = 0
           $dlls = @(Get-Content dll-imports.txt | ForEach-Object {
             if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] }
@@ -146,7 +154,7 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           if ($mixed) {
             $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
-            $env:MKL_INTERFACE_LAYER = 'LP64'
+            $env:MKL_INTERFACE_LAYER = if ($ilp64) { 'ILP64' } else { 'LP64' }
             $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
           }
           $exe = (Resolve-Path 'build/${{ matrix.preset }}/CalculiX.exe').Path
@@ -168,10 +176,11 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $solvers = @('SPOOLES', 'PASTIX')
-          if ('${{ matrix.preset }}' -eq 'ucrt64-pardiso-lp64') {
+          $ilp64 = '${{ matrix.preset }}' -like '*-ilp64'
+          $solvers = if ($ilp64) { @('PASTIX') } else { @('SPOOLES', 'PASTIX') }
+          if ('${{ matrix.preset }}' -like 'ucrt64-pardiso-*') {
             $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
-            $env:MKL_INTERFACE_LAYER = 'LP64'
+            $env:MKL_INTERFACE_LAYER = if ($ilp64) { 'ILP64' } else { 'LP64' }
             $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
             $solvers += 'PARDISO'
           }
@@ -191,10 +200,10 @@ jobs:
             build/${{ matrix.preset }}/CMakeCache.txt
             build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: warn
-      - name: Upload static executable
-        if: success() && matrix.preset == 'ucrt64-static-lp64'
+      - name: Upload tested executable
+        if: success() && matrix.preset != 'ucrt64-lp64'
         uses: actions/upload-artifact@v4
         with:
-          name: CalculiX-ucrt64-static-lp64
-          path: build/ucrt64-static-lp64/CalculiX.exe
+          name: CalculiX-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/CalculiX.exe
           if-no-files-found: error

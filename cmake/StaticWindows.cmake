@@ -1,12 +1,23 @@
 # Full-static link profile for GCC/gfortran on MSYS2 UCRT64.
-# Use the LP64 archives from the selected MinGW prefix.
+# Use matching LP64 or ILP64 archives from the selected MinGW prefix.
 
 if(NOT CCX_FULL_STATIC OR NOT MINGW)
   message(FATAL_ERROR "StaticWindows.cmake requires CCX_FULL_STATIC=ON and MinGW")
 endif()
-if(CALCULIX_INT64 OR NOT SPOOLES OR NOT PASTIX)
-  message(FATAL_ERROR
-    "MSYS2 static profile currently requires INT64=OFF, SPOOLES=ON, PASTIX=ON")
+if(NOT PASTIX OR (CALCULIX_INT64 AND SPOOLES))
+  message(FATAL_ERROR "MSYS2 static profile requires PaStiX; ILP64 excludes SPOOLES.")
+endif()
+if(CALCULIX_INT64)
+  set(_ccx_index_bytes 8)
+  set(_ccx_arpack arpack_64)
+  set(_ccx_openblas openblas_64)
+else()
+  set(_ccx_index_bytes 4)
+  set(_ccx_arpack arpack)
+  set(_ccx_openblas openblas)
+endif()
+if(DEFINED BLA_SIZEOF_INTEGER AND NOT BLA_SIZEOF_INTEGER STREQUAL "${_ccx_index_bytes}")
+  message(FATAL_ERROR "BLA_SIZEOF_INTEGER must match CALCULIX_INT64 in the static profile.")
 endif()
 
 # Compiler: C:/msys64/ucrt64/bin/gcc.exe -> prefix C:/msys64/ucrt64.
@@ -20,7 +31,7 @@ set(CCX_STATIC_LIBDIR "${CCX_STATIC_PREFIX}/lib" CACHE PATH
 # PaStiX and its bundled SPM can come from a separate CPU-only installation.
 # Keep the headers and all three solver archives from the same build.
 set(CCX_STATIC_PASTIX_PREFIX "${CCX_STATIC_PREFIX}" CACHE PATH
-  "Prefix of the static LP64 PaStiX installation")
+  "Prefix of the matching static PaStiX installation")
 if(CCX_STATIC_PASTIX_PREFIX STREQUAL CCX_STATIC_PREFIX)
   set(_ccx_pastix_default_libdir "${CCX_STATIC_LIBDIR}")
 else()
@@ -51,10 +62,8 @@ target_compile_options(ccx PUBLIC
 )
 
 set(_ccx_win_archive_names
-  spooles
-  arpack           # NB: LP64, NEVER arpack_64
+  ${_ccx_arpack}
   pastix
-  metis            # needed by PaStiX; omitted by its pkg-config --static line
   pastix_kernels
   spm
   hwloc
@@ -62,11 +71,17 @@ set(_ccx_win_archive_names
   scotch
   scotcherr
   z
-  openblas
+  ${_ccx_openblas}
   gomp
   gfortran
   quadmath
 )
+if(CALCULIX_INT64)
+  # The ILP64 helper uses SCOTCH64 only, not the LP64 METIS library.
+  list(APPEND _ccx_win_archive_names bz2 lzma)
+else()
+  list(PREPEND _ccx_win_archive_names spooles metis)
+endif()
 
 set(_ccx_win_archives "")
 foreach(_name IN LISTS _ccx_win_archive_names)
@@ -101,20 +116,17 @@ if(_ccx_pastix_undefined MATCHES "pastix_starpu_init|pastix_starpu_finalize|star
 endif()
 unset(_ccx_pastix_undefined)
 
-# Detect a 64-bit PaStiX header with a 32-bit CalculiX before linking.
-# Keep compile test self-contained: no PaStiX function calls are required.
+# Verify matching PaStiX, SPM and SCOTCH integer headers.
 include(CheckCSourceCompiles)
-unset(CCX_PASTIX_INT32_HEADER CACHE)
+unset(CCX_PASTIX_MATCHING_INTEGER_HEADERS CACHE)
 set(_ccx_saved_required_includes "${CMAKE_REQUIRED_INCLUDES}")
 set(CMAKE_REQUIRED_INCLUDES "${CCX_STATIC_PASTIX_PREFIX}/include;${CCX_STATIC_PREFIX}/include")
 check_c_source_compiles(
-  "#include <pastix.h>\n_Static_assert(sizeof(pastix_int_t) == 4, \"PaStiX must use 32-bit indices\");\nint main(void) {return 0;}\n"
-  CCX_PASTIX_INT32_HEADER)
+  "#include <pastix.h>\n#include <spm.h>\n#include <scotch.h>\n_Static_assert(sizeof(pastix_int_t) == ${_ccx_index_bytes}, \"PaStiX integer size mismatch\");\n_Static_assert(sizeof(spm_int_t) == ${_ccx_index_bytes}, \"SPM integer size mismatch\");\n_Static_assert(sizeof(SCOTCH_Num) == ${_ccx_index_bytes}, \"SCOTCH integer size mismatch\");\nint main(void) {return 0;}\n"
+  CCX_PASTIX_MATCHING_INTEGER_HEADERS)
 set(CMAKE_REQUIRED_INCLUDES "${_ccx_saved_required_includes}")
-if(NOT CCX_PASTIX_INT32_HEADER)
-  message(FATAL_ERROR
-    "Installed PaStiX headers do not confirm 32-bit pastix_int_t; "
-    "cannot safely link a CalculiX LP64 build. Check PaStiX configuration.")
+if(NOT CCX_PASTIX_MATCHING_INTEGER_HEADERS)
+  message(FATAL_ERROR "PaStiX, SPM and SCOTCH headers must all match the CalculiX integer size (${_ccx_index_bytes} bytes).")
 endif()
 
 # CMake can append the implicit libraries detected during the Fortran

@@ -55,9 +55,9 @@ build without StarPU, point `CCX_STATIC_PASTIX_PREFIX` to it instead.
 `CCX_STATIC_PASTIX_LIBDIR` can override its library directory. CMake rejects
 PaStiX archives that require StarPU in this profile rather than importing a DLL.
 
-`CCX_FULL_STATIC=ON` currently requires GCC/gfortran, LP64, SPOOLES and
-PaStiX 6.4.0. It does not support ILP64, PaStiX4CalculiX or MKL as the BLAS/LAPACK
-provider. It selects the actual `.a` archives rather than `.dll.a` import
+`CCX_FULL_STATIC=ON` requires GCC/gfortran and PaStiX 6.4.0. The LP64
+profile also requires SPOOLES; the ILP64 profile excludes it. The static
+configuration does not support PaStiX4CalculiX or MKL as the BLAS/LAPACK provider. It selects the actual `.a` archives rather than `.dll.a` import
 libraries. `CCX_STATIC_PREFIX` and `CCX_STATIC_LIBDIR` may be overridden if needed.
 The headers and archives must come from matching LP64 builds. The Windows
 static CPU-only profile is checked with a small analytical linear-elastic test
@@ -105,6 +105,35 @@ export MKL_THREADING_LAYER=SEQUENTIAL
 This avoids a second OpenMP runtime alongside the statically linked GNU OpenMP;
 PARDISO itself is single-threaded in this configuration. The normal Intel/MKL
 build configuration remains unchanged.
+
+### 64-bit integer (I8 / ILP64) Windows profiles
+
+I4 and I8 describe the size of integer indices, not floating-point precision.
+Both builds retain CalculiX's double-precision floating-point calculations.
+
+The ILP64 configuration excludes SPOOLES and uses matching 64-bit PaStiX,
+SPM, SCOTCH, ARPACK and OpenBLAS libraries. METIS is disabled in this profile.
+Use a separate UCRT64 environment: the MSYS2 SCOTCH and SCOTCH64 packages
+conflict, and the stock MSYS2 PaStiX package uses 32-bit indices.
+
+In that separate environment, install the same GNU build tools plus:
+
+```sh
+pacman -S --needed curl tar mingw-w64-ucrt-x86_64-openblas64 \
+  mingw-w64-ucrt-x86_64-arpack64 mingw-w64-ucrt-x86_64-scotch64 \
+  mingw-w64-ucrt-x86_64-hwloc mingw-w64-ucrt-x86_64-pkgconf \
+  mingw-w64-ucrt-x86_64-libtool mingw-w64-ucrt-x86_64-zlib \
+  mingw-w64-ucrt-x86_64-bzip2 mingw-w64-ucrt-x86_64-xz
+bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static-i8" 8
+cmake --preset ucrt64-static-ilp64 \
+  -DCCX_STATIC_PASTIX_PREFIX="$(cygpath -am "$PWD/deps/pastix-static-i8")"
+cmake --build --preset ucrt64-static-ilp64 --parallel
+```
+
+For dynamic PARDISO, use `ucrt64-pardiso-ilp64` with the same oneMKL
+header/import library arguments as for LP64. Set `MKL_INTERFACE_LAYER=ILP64`
+and `MKL_THREADING_LAYER=SEQUENTIAL` before execution. Never use an LP64
+oneMKL interface with an I8 executable. Keep `PASTIX_ORDERING=0` (SCOTCH).
 
 ## 1. Prerequisites
 

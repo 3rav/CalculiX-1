@@ -33,10 +33,15 @@ if(CCX_FULL_STATIC)
      NOT CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     message(FATAL_ERROR "CCX_FULL_STATIC requires MinGW GCC and gfortran (MSYS2 UCRT64)")
   endif()
-  if(CALCULIX_INT64 OR MKL OR PASTIX4CALCULIX OR NOT SPOOLES OR NOT PASTIX)
+  if(MKL OR PASTIX4CALCULIX OR NOT PASTIX)
     message(FATAL_ERROR
-      "CCX_FULL_STATIC requires LP64, SPOOLES=ON, PASTIX=ON, "
-      "MKL=OFF and PASTIX4CALCULIX=OFF. PARDISO may be enabled separately.")
+      "CCX_FULL_STATIC requires PASTIX=ON, MKL=OFF and PASTIX4CALCULIX=OFF. "
+      "PARDISO may be enabled separately.")
+  endif()
+  if(CALCULIX_INT64 AND SPOOLES)
+    message(FATAL_ERROR "SPOOLES does not support 64-bit integer indices; disable SPOOLES for ILP64.")
+  elseif(NOT CALCULIX_INT64 AND NOT SPOOLES)
+    message(FATAL_ERROR "The LP64 static profile currently requires SPOOLES=ON.")
   endif()
 endif()
 

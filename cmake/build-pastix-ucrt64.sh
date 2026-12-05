@@ -1,12 +1,34 @@
 #!/usr/bin/env bash
-# Build the CPU-only LP64 PaStiX 6.4.0 release with the MSYS2 toolchain.
+# Build CPU-only PaStiX 6.4.0 with matching LP64 or ILP64 indices.
 # Use a private prefix so that the installed MSYS2 PaStiX remains untouched.
 set -euo pipefail
 
-if [[ "$#" != 1 || "${MSYSTEM:-}" != UCRT64 ]]; then
-  echo "Usage (in MSYS2 UCRT64): $0 INSTALL_PREFIX" >&2
+if [[ "$#" -lt 1 || "$#" -gt 2 || "${MSYSTEM:-}" != UCRT64 ]]; then
+  echo "Usage (in MSYS2 UCRT64): $0 INSTALL_PREFIX [4|8]" >&2
   exit 1
 fi
+
+index_bytes="${2:-4}"
+blas_args=()
+case "$index_bytes" in
+  4) int64=OFF; metis=ON ;;
+  8)
+    int64=ON; metis=OFF
+    # MSYS2 SCOTCH64 conflicts with SCOTCH; use a separate environment.
+    # Select the ILP64 OpenBLAS library and headers, including its C interfaces.
+    mingw_prefix="$(cygpath -am "$MINGW_PREFIX")"
+    blas_args+=(
+      "-DBLA_VENDOR=OpenBLAS"
+      "-DBLA_PREFER_PKGCONFIG=ON"
+      "-DBLA_PKGCONFIG_BLAS=openblas64"
+      "-DBLA_PKGCONFIG_LAPACK=openblas64"
+      "-DCMAKE_C_FLAGS=-I$mingw_prefix/include/openblas64"
+      "-DCBLAS_INCDIR=$mingw_prefix/include/openblas64"
+      "-DLAPACKE_INCDIR=$mingw_prefix/include/openblas64"
+    )
+    ;;
+  *) echo "Integer size must be 4 or 8" >&2; exit 1 ;;
+esac
 
 prefix="$(cygpath -am "$1")"
 work="$(mktemp -d)"
@@ -26,15 +48,15 @@ cmake -S src -B build -G Ninja \
   -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DBUILD_DOCUMENTATION=OFF \
-  -DPASTIX_INT64=OFF -DPASTIX_WITH_STARPU=OFF -DPASTIX_WITH_PARSEC=OFF \
+  -DPASTIX_INT64="$int64" -DPASTIX_WITH_STARPU=OFF -DPASTIX_WITH_PARSEC=OFF \
   -DPASTIX_WITH_CUDA=OFF -DPASTIX_WITH_MPI=OFF \
   -DPASTIX_ORDERING_PTSCOTCH=OFF -DPASTIX_ORDERING_SCOTCH=ON \
-  -DPASTIX_ORDERING_METIS=ON -DPASTIX_WITH_EXTERNAL_SPM=OFF \
+  -DPASTIX_ORDERING_METIS="$metis" -DPASTIX_WITH_EXTERNAL_SPM=OFF \
   -DPASTIX_WITH_FORTRAN=OFF \
-  -DBLA_SIZEOF_INTEGER=4
+  -DBLA_SIZEOF_INTEGER="$index_bytes" "${blas_args[@]}"
 cmake --build build --parallel 4
 
-# SPM 6.4.0's generated install script can contain native Windows
+# The SPM bundled with PaStiX 6.4.0 has a generated install script that can contain native Windows
 # separators in the paths of its generated precision headers. CMake
 # interprets \s as an invalid escape. Normalize only these header paths,
 # not arbitrary escape sequences elsewhere in the install script.
