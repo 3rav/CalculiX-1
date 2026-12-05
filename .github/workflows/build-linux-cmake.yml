@@ -1,0 +1,51 @@
+name: Linux CMake regression
+
+on:
+  push:
+    paths:
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - 'src/**'
+      - 'test/ci/**'
+      - '.github/workflows/build-linux-cmake.yml'
+  pull_request:
+    paths:
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - 'src/**'
+      - 'test/ci/**'
+      - '.github/workflows/build-linux-cmake.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gnu-lp64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install upstream Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build gcc gfortran libopenblas-dev libarpack2-dev libspooles-dev
+      - name: Configure existing GNU LP64 preset
+        run: cmake --preset gnu-lp64 -G Ninja
+      - name: Build
+        run: cmake --build --preset gnu-lp64 --parallel 4
+      - name: Run analytical SPOOLES test
+        shell: pwsh
+        run: |
+          ./test/ci/check-static-solvers.ps1 -Executable build/gnu-lp64/CalculiX -OutputDirectory build/solver-tests -Solvers SPOOLES
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-linux-gnu-lp64
+          path: |
+            build/solver-tests/**
+            build/gnu-lp64/CMakeCache.txt
+            build/gnu-lp64/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn

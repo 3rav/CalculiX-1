@@ -1,0 +1,200 @@
+name: Windows UCRT64 CMake
+
+on:
+  push:
+    paths:
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - 'src/**'
+      - 'test/ci/**'
+      - '.github/workflows/build-windows-ucrt64.yml'
+  pull_request:
+    paths:
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - 'src/**'
+      - 'test/ci/**'
+      - '.github/workflows/build-windows-ucrt64.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [ucrt64-lp64, ucrt64-static-lp64, ucrt64-pardiso-lp64]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            curl tar
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-openblas
+            mingw-w64-ucrt-x86_64-arpack
+            mingw-w64-ucrt-x86_64-spooles
+            mingw-w64-ucrt-x86_64-pastix
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libtool
+            mingw-w64-ucrt-x86_64-zlib
+      - name: Record toolchain and package versions
+        run: |
+          set -euo pipefail
+          test "$MSYSTEM" = UCRT64
+          gcc --version
+          gfortran --version
+          cmake --version
+          pacman -Q > packages.txt
+      - name: Set up Python for oneMKL
+        if: matrix.preset == 'ucrt64-pardiso-lp64'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Intel oneMKL for mixed build
+        if: matrix.preset == 'ucrt64-pardiso-lp64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $PWD 'deps/mkl'
+          python -m pip install --only-binary=:all: --ignore-installed --prefix "$prefix" mkl==2025.3.1 mkl-devel==2025.3.1 mkl-include==2025.3.1
+          if ($LASTEXITCODE -ne 0) { throw 'oneMKL installation failed' }
+          $headers = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter mkl_service.h)
+          $imports = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter mkl_rt.lib)
+          $runtime = @(Get-ChildItem -LiteralPath $prefix -Recurse -File | Where-Object Name -Match '^mkl_rt(?:[.]\d+)?[.]dll$')
+          if ($headers.Count -ne 1 -or $imports.Count -ne 1 -or $runtime.Count -lt 1) {
+            throw 'Cannot locate unique oneMKL headers, import library and runtime DLL'
+          }
+          $dllDirs = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter '*.dll' | ForEach-Object DirectoryName | Sort-Object -Unique)
+          "CCX_MKL_INCLUDE=$($headers[0].DirectoryName.Replace('\','/'))" >> $env:GITHUB_ENV
+          "CCX_MKL_IMPORT=$($imports[0].FullName.Replace('\','/'))" >> $env:GITHUB_ENV
+          "CCX_MKL_DLL_DIRS=$($dllDirs -join ';')" >> $env:GITHUB_ENV
+          Write-Host "MKL import library: $($imports[0].FullName)"
+          Write-Host "MKL runtime: $($runtime.FullName -join ', ')"
+      - name: Build static CPU-only PaStiX
+        if: matrix.preset != 'ucrt64-lp64'
+        run: |
+          bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static"
+      - name: Configure
+        run: |
+          set -euo pipefail
+          preset='${{ matrix.preset }}'
+          args=()
+          if [[ "$preset" != ucrt64-lp64 ]]; then
+            args+=("-DCCX_STATIC_PASTIX_PREFIX=$(cygpath -am "$PWD/deps/pastix-static")")
+            args+=("-DCMAKE_EXE_LINKER_FLAGS=-Wl,-Map,CalculiX.map")
+          fi
+          if [[ "$preset" == ucrt64-pardiso-lp64 ]]; then
+            args+=("-DCCX_PARDISO_INCLUDE_DIR=$CCX_MKL_INCLUDE")
+            args+=("-DCCX_PARDISO_LINK_LIBRARY=$CCX_MKL_IMPORT")
+          fi
+          cmake --preset "$preset" "${args[@]}"
+      - name: Record final link command
+        run: |
+          set -euo pipefail
+          ninja -C 'build/${{ matrix.preset }}' -t commands CalculiX | tail -n 1 | tee link-command.txt
+      - name: Build
+        run: |
+          set -euo pipefail
+          cmake --build --preset '${{ matrix.preset }}' --parallel 4
+      - name: Record direct DLL imports
+        run: |
+          set -euo pipefail
+          objdump -p 'build/${{ matrix.preset }}/CalculiX.exe' | tee pe-imports.txt
+          grep 'DLL Name:' pe-imports.txt | tee dll-imports.txt
+      - name: Check executable imports and launch without MSYS2
+        if: matrix.preset != 'ucrt64-lp64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mixed = '${{ matrix.preset }}' -eq 'ucrt64-pardiso-lp64'
+          $mklImports = 0
+          $dlls = @(Get-Content dll-imports.txt | ForEach-Object {
+            if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] }
+          })
+          if ($dlls.Count -eq 0) { throw 'No PE imports found' }
+          foreach ($dll in $dlls) {
+            if ($mixed -and $dll -match '^mkl_rt(?:[.]\d+)?[.]dll$') {
+              $mklImports++
+              continue
+            }
+            if ($dll -match '^(api-ms-win-|ext-ms-win-)') { continue }
+            if ($dll -match '^(lib|msys-|cyg|mkl|iomp|vcomp)') {
+              throw "Non-system runtime/solver DLL: $dll"
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path "$env:SystemRoot\System32" $dll))) {
+              throw "Non-system DLL: $dll"
+            }
+          }
+          if ($mixed -and $mklImports -ne 1) {
+            throw 'Mixed executable must directly import exactly one mkl_rt DLL'
+          }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          if ($mixed) {
+            $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
+            $env:MKL_INTERFACE_LAYER = 'LP64'
+            $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
+          }
+          $exe = (Resolve-Path 'build/${{ matrix.preset }}/CalculiX.exe').Path
+          # CalculiX -v calls stop(), which uses exit(201) in src/stop.f.
+          # Capture the native exit status explicitly; do not treat it as a PowerShell error.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $version = & $exe -v 2>&1 | Out-String
+          $versionExit = $LASTEXITCODE
+          $version
+          Write-Host "Version command exit code: $versionExit"
+          if ($versionExit -ne 201 -or $version -notmatch 'This is Version') {
+            throw 'Static executable failed the version smoke test'
+          }
+          # The GitHub Actions pwsh wrapper propagates LASTEXITCODE by default.
+          # Only after verifying the exact expected exit status, return success.
+          exit 0
+      - name: Verify numerical results of linked solvers
+        if: matrix.preset != 'ucrt64-lp64'
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $solvers = @('SPOOLES', 'PASTIX')
+          if ('${{ matrix.preset }}' -eq 'ucrt64-pardiso-lp64') {
+            $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
+            $env:MKL_INTERFACE_LAYER = 'LP64'
+            $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
+            $solvers += 'PARDISO'
+          }
+          ./test/ci/check-static-solvers.ps1 -Executable 'build/${{ matrix.preset }}/CalculiX.exe' -OutputDirectory build/solver-tests -Solvers $solvers
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ matrix.preset }}
+          path: |
+            packages.txt
+            pe-imports.txt
+            dll-imports.txt
+            link-command.txt
+            build/solver-tests/**
+            build/${{ matrix.preset }}/CalculiX.map
+            build/${{ matrix.preset }}/CMakeCache.txt
+            build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
+      - name: Upload static executable
+        if: success() && matrix.preset == 'ucrt64-static-lp64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalculiX-ucrt64-static-lp64
+          path: build/ucrt64-static-lp64/CalculiX.exe
+          if-no-files-found: error
