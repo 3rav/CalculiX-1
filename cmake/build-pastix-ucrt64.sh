@@ -23,7 +23,7 @@ case "$index_bytes" in
       "-DBLA_PKGCONFIG_BLAS=openblas64"
       "-DBLA_PKGCONFIG_LAPACK=openblas64"
       # LAPACKE's integer typedef is controlled by LAPACK_ILP64, not BLA_SIZEOF_INTEGER.
-      "-DCMAKE_C_FLAGS=-I$mingw_prefix/include/openblas64 -DLAPACK_ILP64"
+      "-DCMAKE_C_FLAGS=-I$mingw_prefix/include/openblas64 -DLAPACK_ILP64 -Werror=incompatible-pointer-types"
       # Isolate the SCOTCH64 ordering path from threaded SCOTCH contexts.
       # This does not disable the parallel PaStiX numerical factorization/solve.
       "-DPASTIX_ORDERING_SCOTCH_MT=OFF"
@@ -98,6 +98,30 @@ EOF
     gcc -std=c11 -I"$dir" -DLAPACK_ILP64 -fsyntax-only abi-header-check.c
     echo "PASS: $dir CBLAS/LAPACKE ILP64 headers and TRSM prototypes"
   done
+
+  # LAPACKE LARNV updates all four elements of ISEED in place. The
+  # release's randomized QR kernels use int[4], which is too small
+  # for ILP64. Correct the original precision templates, not generated
+  # files; retain the exact seed values and do not cast pointers.
+  for file in src/kernels/core_zrqrcp.c src/kernels/core_zrqrrt.c src/kernels/core_ztqrcp.c; do
+    if [[ ! -f "$file" ]]; then
+      echo "Optional QR template not present: $file"
+      continue
+    fi
+    if grep -Eq '^[[:space:]]*int[[:space:]]+SEED[[:space:]]*\[4\]' "$file"; then
+      sed -i -E 's/^([[:space:]]*)int([[:space:]]+SEED[[:space:]]*\[4\])/\1lapack_int\2/' "$file"
+    fi
+    grep -En '^[[:space:]]*lapack_int[[:space:]]+SEED[[:space:]]*\[4\]' "$file"
+    echo "PASS: ILP64 random seed in $file"
+  done
+  # The rqrcp template is known to be present in the pinned 6.4.0 release.
+  grep -Eq '^[[:space:]]*lapack_int[[:space:]]+SEED[[:space:]]*\[4\]' src/kernels/core_zrqrcp.c
+  # Record all LAPACKE call sites for review, excluding bundled prototypes.
+  # Build all enabled kernels with the real ILP64 declarations and make
+  # incompatible pointer arguments an error, even with older GCC versions.
+  grep -RnE --include='*.c' 'LAPACKE_[[:alnum:]_]+[[:space:]]*\(' src/kernels src/spm/src > lapacke-call-sites.txt
+  echo "LAPACKE call sites in kernels and SPM: $(wc -l < lapacke-call-sites.txt)"
+  grep -nE 'larnv|geqp3|gesdd|gesvd|[shzcd]getrf|[shzcd]getrs|[shzcd]sytrf|[shzcd]hetrf' lapacke-call-sites.txt || true
 fi
 
 cmake -S src -B build -G Ninja \

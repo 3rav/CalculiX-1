@@ -56,6 +56,27 @@ int main(void)
     REQUIRE(fabs(b[0]-1.) < 1e-12 && fabs(b[1]-2.) < 1e-12);
     puts("PASS: OpenBLAS64 / CBLAS / LAPACKE runtime ABI");
 
+    /* LARNV writes four lapack_int seed elements in place. Guard both
+     * ends of the array and compare reproducible output and updated seeds. */
+    const lapack_int guard = INT64_C(0x123456789abcdef);
+    lapack_int seed[6] = {guard, 26, 67, 52, 197, guard};
+    lapack_int seed2[4] = {26, 67, 52, 197};
+    double random1[16], random2[16];
+    REQUIRE(LAPACKE_dlarnv_work(3, seed + 1, 16, random1) == 0);
+    REQUIRE(LAPACKE_dlarnv_work(3, seed2, 16, random2) == 0);
+    REQUIRE(seed[0] == guard && seed[5] == guard);
+    int changed = 0;
+    const lapack_int original[4] = {26, 67, 52, 197};
+    for (int k = 0; k < 4; ++k) {
+        REQUIRE(seed[k+1] == seed2[k]);
+        REQUIRE(seed[k+1] >= 0 && seed[k+1] <= 4095);
+        if (seed[k+1] != original[k]) changed = 1;
+    }
+    REQUIRE(changed && (seed[4] % 2 == 1));
+    for (int k = 0; k < 16; ++k)
+        REQUIRE(isfinite(random1[k]) && random1[k] == random2[k]);
+    puts("PASS: LAPACKE64 LARNV seed update and memory guards");
+
     /* Solve the symmetric eigenproblem diag(1,2,3,4) using reverse
      * communication. Request its largest eigenvalue, which is exactly 4. */
     a_int ido = 0, info = 1;

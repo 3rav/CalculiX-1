@@ -142,7 +142,10 @@ solve with OpenBLAS64. I4 retains the original mixed-precision behavior.
 The I8 helper uses the OpenBLAS64 CBLAS and LAPACKE headers in place of
 the fallback headers bundled with PaStiX and SPM, and checks their integer
 widths and TRSM prototypes. This avoids mixing 32-bit BLAS declarations
-with 64-bit BLAS binaries on Windows (LLP64). CI verifies the actual
+with 64-bit BLAS binaries on Windows (LLP64). The helper also corrects the
+randomized QR kernels' four-element LARNV seed arrays to use `lapack_int`
+and treats incompatible pointer types as errors. CI checks the LARNV seed
+update and surrounding memory guards. CI verifies the actual
 compiler header dependencies, the selected precision, the linked OpenBLAS64
 triangular solves, ARPACK64 eigenproblem and SCOTCH64 ordering at runtime.
 
