@@ -57,6 +57,8 @@ jobs:
 
   linux:
     uses: ./.github/workflows/build-linux-cmake.yml
+    with:
+      full: true
 
   assemble:
     needs: [windows, linux]

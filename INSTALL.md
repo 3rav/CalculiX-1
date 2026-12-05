@@ -4,17 +4,22 @@ CalculiX can be built using either make or CMake.
 
 Building with make requires manual adjustment of `src/Makefile` to set the correct paths to the required dependencies.
 
-CMake supports Linux and includes Windows build profiles for MSYS2 UCRT64 (MinGW-w64 GCC and gfortran). CMake will automatically discover dependencies for the standard build if they are installed to standard paths.
+CMake supports Linux and macOS and includes Windows build profiles for MSYS2 UCRT64 (MinGW-w64 GCC and gfortran). CMake will automatically discover dependencies for the standard build if they are installed to standard paths.
 
 ## Continuous integration and releases
 
-Ordinary pushes to branches and pull requests run only the Windows
-`ucrt64-lp64` dynamic I4 build (SPOOLES), including its analytical test.
+Ordinary pushes to branches and pull requests run three I4 (LP64) builds:
+Windows UCRT64 x86_64, Ubuntu 24.04 x86_64 and macOS 15 Apple Silicon
+(arm64). All three run the same analytical SPOOLES test. The macOS job
+uses Homebrew GCC/gfortran, OpenBLAS and ARPACK, with SPOOLES 2.2 built
+from a checksum-verified Netlib source archive. Only SPOOLES is linked
+statically on macOS; this is not a distributable static build.
 The **Build and publish release** workflow runs all five Windows presets and
 the Linux GNU LP64 build, with the existing solver, import and ILP64 ABI
 checks. Run it manually from Actions to test/package a snapshot without
 publishing a release (manual dispatch requires the workflow on the default
-branch). Linux can also be run manually.
+branch). Linux and macOS checks can also be run manually. macOS is CI-only;
+release assets remain the five Windows variants and one Linux variant.
 
 To publish, create a version tag on the intended, reviewed commit containing
 these workflows, then push the tag. Replace the illustrative version below:

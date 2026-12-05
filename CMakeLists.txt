@@ -94,8 +94,8 @@ else()
   add_library(ccx ${SOURCES})
 endif()
 
-# MinGW gfortran uses the existing Linux Fortran name-mangling convention.
-if(MINGW AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+# MinGW and macOS gfortran use the existing Linux Fortran name-mangling convention.
+if((MINGW OR APPLE) AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set(CCX_ARCH Linux)
 else()
   set(CCX_ARCH ${CMAKE_SYSTEM_NAME})
@@ -171,9 +171,10 @@ endif()
 
 # ARPACK
 if(NOT CCX_FULL_STATIC)
-  if(MINGW AND NOT CALCULIX_INT64)
+  if((MINGW AND NOT CALCULIX_INT64) OR (APPLE AND ARPACK_LIBRARY_DIR))
     # MSYS2 also ships ARPACK with 64-bit integers. Select the LP64
     # library via the existing FindARPACK module instead of its config package.
+    # On macOS, honor an explicitly selected Homebrew ARPACK library.
     find_package(ARPACK MODULE REQUIRED)
   else()
     find_package(arpackng CONFIG)
