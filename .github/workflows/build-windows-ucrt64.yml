@@ -253,7 +253,7 @@ jobs:
           set -euo pipefail
           preset='${{ matrix.preset }}'
           case "$preset" in
-            ucrt64-lp64)          variant=i4-dynamic; runtime='Requires MSYS2 UCRT64 runtime packages: mingw-w64-ucrt-x86_64-gcc-libs, mingw-w64-ucrt-x86_64-gcc-libgfortran, mingw-w64-ucrt-x86_64-openblas, mingw-w64-ucrt-x86_64-arpack, mingw-w64-ucrt-x86_64-spooles. Use the UCRT64 shell or add its bin directory to PATH. SPOOLES only.' ;;
+            ucrt64-lp64)          variant=i4-dynamic; runtime='Requires MSYS2 UCRT64 runtime packages: mingw-w64-ucrt-x86_64-gcc-libs, mingw-w64-ucrt-x86_64-libgfortran, mingw-w64-ucrt-x86_64-openblas, mingw-w64-ucrt-x86_64-arpack, mingw-w64-ucrt-x86_64-spooles. Use the UCRT64 shell or add its bin directory to PATH. SPOOLES only.' ;;
             ucrt64-static-lp64)   variant=i4-static; runtime='Only Windows system DLLs required. SPOOLES and PaStiX.' ;;
             ucrt64-pardiso-lp64)  variant=i4-pardiso; runtime='Requires Intel oneMKL 2025.3.1 runtime DLLs on PATH. Set MKL_INTERFACE_LAYER=LP64 and MKL_THREADING_LAYER=SEQUENTIAL. SPOOLES, PaStiX and PARDISO.' ;;
             ucrt64-static-ilp64)  variant=i8-static; runtime='Only Windows system DLLs required. PaStiX ILP64, double precision.' ;;
@@ -268,6 +268,7 @@ jobs:
         if: success() && inputs.full
         uses: actions/upload-artifact@v4
         with:
-          name: release-windows-${{ matrix.preset }}
+          name: package-windows-${{ matrix.preset }}
           path: release/*.zip
           if-no-files-found: error
+          overwrite: true

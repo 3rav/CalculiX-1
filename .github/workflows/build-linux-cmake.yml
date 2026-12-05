@@ -41,11 +41,12 @@ jobs:
           cp build/gnu-lp64/CalculiX LICENSE INSTALL.md release/stage/
           dpkg-query -W > release/stage/packages.txt
           ldd build/gnu-lp64/CalculiX > release/stage/runtime-dependencies.txt
-          printf '%s\n' 'CalculiX Linux x86_64 (Ubuntu 24.04, I4 dynamic SPOOLES)' 'Install matching runtime packages: libopenblas0, libarpack2t64, libspooles2.2, libgfortran5, libgomp1. See INSTALL.md and runtime-dependencies.txt.' "Commit: $GITHUB_SHA" "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" > release/stage/README.txt
+          printf '%s\n' 'CalculiX Linux x86_64 (Ubuntu 24.04, I4 dynamic SPOOLES)' 'Install matching runtime packages: libopenblas0, libarpack2t64, libspooles2.2t64, libgfortran5, libgomp1. See INSTALL.md and runtime-dependencies.txt.' "Commit: $GITHUB_SHA" "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" > release/stage/README.txt
           tar -czf release/CalculiX-linux-x86_64-i4-dynamic-ubuntu24.04.tar.gz -C release/stage .
       - name: Upload release package
         uses: actions/upload-artifact@v4
         with:
-          name: release-linux-gnu-lp64
+          name: package-linux-gnu-lp64
           path: release/*.tar.gz
           if-no-files-found: error
+          overwrite: true

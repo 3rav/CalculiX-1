@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
+          pattern: package-*
           merge-multiple: true
           path: dist
       - name: Verify complete asset set and calculate checksums
@@ -71,6 +71,7 @@ jobs:
           name: release-assets
           path: dist/*
           if-no-files-found: error
+          overwrite: true
 
   publish:
     needs: assemble
