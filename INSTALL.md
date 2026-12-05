@@ -36,8 +36,14 @@ requires the matching UCRT64 runtime packages, and the PARDISO variants
 require matching Intel oneMKL runtime DLLs (not redistributed in these
 archives). Linux requires matching Ubuntu 24.04 runtime packages.
 Each archive includes the tested executable, license, build instructions and
-dependency/build information. Debug symbols in I8 are retained so the
-published executable is the exact one tested. Before distributing binaries,
+dependency/build information. Windows distribution executables are stripped
+of debug information after the original solver tests, their DLL imports are
+compared against the original, and the stripped copies undergo the same
+analytical solver tests and a version smoke test before packaging. The I8
+original remains available during CI for GDB, and matching separate debug
+symbols are retained as Actions artifacts for 90 days (not in the release
+archives). The I8 distribution executable must be smaller than 100 MiB.
+Before distributing binaries,
 ensure that applicable third-party license notices and corresponding source
 obligations are met for the selected dependencies.
 

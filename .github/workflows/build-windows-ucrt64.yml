@@ -231,6 +231,73 @@ jobs:
           timeout 90s gdb --batch -ex 'set pagination off' -ex run \
             -ex 'thread apply all bt' --args "$exe" -i pastix > gdb-pastix.txt 2>&1 || true
           cat gdb-pastix.txt
+      - name: Separate Windows release debug information
+        if: success() && inputs.full
+        run: |
+          set -euo pipefail
+          preset='${{ matrix.preset }}'
+          original="build/$preset/CalculiX.exe"
+          staged=release/stage/CalculiX.exe
+          mkdir -p release/stage release/debug
+          cp "$original" "$staged"
+          if [[ "$preset" == *-ilp64 ]]; then
+            objcopy --only-keep-debug "$original" release/debug/CalculiX.debug
+            test -s release/debug/CalculiX.debug
+          fi
+          strip --strip-debug "$staged"
+          if [[ "$preset" == *-ilp64 ]]; then
+            objcopy --add-gnu-debuglink=release/debug/CalculiX.debug "$staged"
+          fi
+          objdump -h "$staged" > release-sections.txt
+          if grep -Eq '[[:space:]]\.(debug|zdebug)_' release-sections.txt; then
+            echo "Unexpected DWARF section in distribution executable" >&2
+            exit 1
+          fi
+          objdump -p "$staged" | grep 'DLL Name:' > release-dll-imports.txt
+          diff -u dll-imports.txt release-dll-imports.txt
+          before=$(stat -c %s "$original")
+          after=$(stat -c %s "$staged")
+          printf 'Original EXE: %s bytes\nRelease EXE: %s bytes\n' "$before" "$after" | tee release-sizes.txt
+          if [[ "$preset" == *-ilp64 ]]; then
+            test "$after" -lt "$before"
+            test "$after" -lt 104857600
+            objdump -s -j .gnu_debuglink "$staged" > release-debuglink.txt
+            sha256sum release/debug/CalculiX.debug "$staged" > release/debug/SHA256SUMS.txt
+          fi
+      - name: Verify stripped Windows release executable
+        if: success() && inputs.full
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $ilp64 = '${{ matrix.preset }}' -like '*-ilp64'
+          $dynamic = '${{ matrix.preset }}' -eq 'ucrt64-lp64'
+          [string[]]$solvers = if ($ilp64) { 'PASTIX' } elseif ($dynamic) { 'SPOOLES' } else { 'SPOOLES', 'PASTIX' }
+          if ($dynamic) { $env:PATH = "$env:CCX_UCRT_BIN;$env:PATH" }
+          if ('${{ matrix.preset }}' -like 'ucrt64-pardiso-*') {
+            $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
+            $env:MKL_INTERFACE_LAYER = if ($ilp64) { 'ILP64' } else { 'LP64' }
+            $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
+            $solvers += 'PARDISO'
+          }
+          $exe = (Resolve-Path 'release/stage/CalculiX.exe').Path
+          $PSNativeCommandUseErrorActionPreference = $false
+          $version = & $exe -v 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 201 -or $version -notmatch 'This is Version') {
+            throw 'Stripped executable failed the version smoke test'
+          }
+          $expectedMixed = if ($ilp64) { 0 } elseif ($dynamic) { -1 } else { 1 }
+          ./test/ci/check-static-solvers.ps1 -Executable $exe -OutputDirectory build/release-solver-tests -Solvers $solvers -ExpectedPastixMixed $expectedMixed
+          exit 0
+      - name: Upload separate I8 debug symbols
+        if: "!cancelled() && inputs.full && endsWith(matrix.preset, '-ilp64') && steps.build.outcome == 'success'"
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-symbols-${{ matrix.preset }}
+          path: release/debug/*
+          if-no-files-found: warn
+          retention-days: 90
+          overwrite: true
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -242,6 +309,11 @@ jobs:
             dll-imports.txt
             link-command.txt
             build/solver-tests/**
+            build/release-solver-tests/**
+            release-sizes.txt
+            release-sections.txt
+            release-dll-imports.txt
+            release-debuglink.txt
             build/abi-check/abi-results.txt
             build/${{ matrix.preset }}/CalculiX.map
             build/${{ matrix.preset }}/CMakeCache.txt
@@ -261,9 +333,10 @@ jobs:
             *) exit 1 ;;
           esac
           mkdir -p release/stage
-          cp "build/$preset/CalculiX.exe" LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release/stage/
-          printf '%s\n' "CalculiX Windows x86_64 ($variant)" "$runtime" "Commit: $GITHUB_SHA" "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" "See INSTALL.md for build instructions and validation limits. Third-party runtime DLLs are not bundled." > release/stage/README.txt
-          (cd release/stage && cmake -E tar cf "../CalculiX-windows-x86_64-$variant.zip" --format=zip CalculiX.exe LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt README.txt)
+          test -s release/stage/CalculiX.exe
+          cp LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release-sizes.txt release/stage/
+          printf '%s\n' "CalculiX Windows x86_64 ($variant)" "$runtime" "Commit: $GITHUB_SHA" "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" "The executable has been stripped of debug information and retested. I8 debug symbols are available separately in Actions. See INSTALL.md for build instructions and validation limits. Third-party runtime DLLs are not bundled." > release/stage/README.txt
+          (cd release/stage && cmake -E tar cf "../CalculiX-windows-x86_64-$variant.zip" --format=zip CalculiX.exe LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release-sizes.txt README.txt)
       - name: Upload release package
         if: success() && inputs.full
         uses: actions/upload-artifact@v4
