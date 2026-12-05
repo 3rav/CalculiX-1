@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [ValidateSet('SPOOLES','PASTIX','PARDISO')][string[]]$Solvers = @('SPOOLES','PASTIX')
+    [ValidateSet('SPOOLES','PASTIX','PARDISO')][string[]]$Solvers = @('SPOOLES','PASTIX'),
+    [ValidateSet(-1,0,1)][int]$ExpectedPastixMixed = -1
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -51,6 +52,16 @@ foreach ($solver in $Solvers) {
         }
         if ($log -notmatch $marker) {
             throw "$solver was not confirmed in the solver output"
+        }
+        if ($solver -eq 'PASTIX' -and $ExpectedPastixMixed -ge 0) {
+            $modes = @([regex]::Matches($log, 'IPARM_MIXED=(\d+)') | ForEach-Object {
+                [int]$_.Groups[1].Value
+            })
+            if ($modes.Count -eq 0 -or $modes[0] -ne $ExpectedPastixMixed -or
+                ($ExpectedPastixMixed -eq 0 -and ($modes -contains 1))) {
+                throw "Unexpected PaStiX precision modes: $($modes -join ', ')"
+            }
+            Write-Host "PASS: PaStiX precision modes $($modes -join ', ')"
         }
         $dat = Get-Content -Raw -LiteralPath "$job.dat"
         if ($dat -notmatch '(?im)^\s*displacements .* for set LOADED\s+and time') {

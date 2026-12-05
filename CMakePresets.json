@@ -89,6 +89,26 @@
             "cacheVariables": {
                 "PARDISO": "ON"
             }
+        },
+        {
+            "name": "ucrt64-static-ilp64",
+            "displayName": "MSYS2 UCRT64 (static PaStiX, ILP64)",
+            "inherits": "ucrt64-static-lp64",
+            "binaryDir": "${sourceDir}/build/ucrt64-static-ilp64",
+            "cacheVariables": {
+                "CALCULIX_INT64": "ON",
+                "BLA_SIZEOF_INTEGER": "8",
+                "SPOOLES": "OFF"
+            }
+        },
+        {
+            "name": "ucrt64-pardiso-ilp64",
+            "displayName": "MSYS2 UCRT64 (static dependencies, dynamic PARDISO, ILP64)",
+            "inherits": "ucrt64-static-ilp64",
+            "binaryDir": "${sourceDir}/build/ucrt64-pardiso-ilp64",
+            "cacheVariables": {
+                "PARDISO": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -119,6 +139,14 @@
         {
             "name": "ucrt64-pardiso-lp64",
             "configurePreset": "ucrt64-pardiso-lp64"
+        },
+        {
+            "name": "ucrt64-static-ilp64",
+            "configurePreset": "ucrt64-static-ilp64"
+        },
+        {
+            "name": "ucrt64-pardiso-ilp64",
+            "configurePreset": "ucrt64-pardiso-ilp64"
         }
     ]
 }

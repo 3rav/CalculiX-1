@@ -33,10 +33,15 @@ if(CCX_FULL_STATIC)
      NOT CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     message(FATAL_ERROR "CCX_FULL_STATIC requires MinGW GCC and gfortran (MSYS2 UCRT64)")
   endif()
-  if(CALCULIX_INT64 OR MKL OR PASTIX4CALCULIX OR NOT SPOOLES OR NOT PASTIX)
+  if(MKL OR PASTIX4CALCULIX OR NOT PASTIX)
     message(FATAL_ERROR
-      "CCX_FULL_STATIC requires LP64, SPOOLES=ON, PASTIX=ON, "
-      "MKL=OFF and PASTIX4CALCULIX=OFF. PARDISO may be enabled separately.")
+      "CCX_FULL_STATIC requires PASTIX=ON, MKL=OFF and PASTIX4CALCULIX=OFF. "
+      "PARDISO may be enabled separately.")
+  endif()
+  if(CALCULIX_INT64 AND SPOOLES)
+    message(FATAL_ERROR "SPOOLES does not support 64-bit integer indices; disable SPOOLES for ILP64.")
+  elseif(NOT CALCULIX_INT64 AND NOT SPOOLES)
+    message(FATAL_ERROR "The LP64 static profile currently requires SPOOLES=ON.")
   endif()
 endif()
 
@@ -89,8 +94,8 @@ else()
   add_library(ccx ${SOURCES})
 endif()
 
-# MinGW gfortran uses the existing Linux Fortran name-mangling convention.
-if(MINGW AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+# MinGW and macOS gfortran use the existing Linux Fortran name-mangling convention.
+if((MINGW OR APPLE) AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set(CCX_ARCH Linux)
 else()
   set(CCX_ARCH ${CMAKE_SYSTEM_NAME})
@@ -166,9 +171,10 @@ endif()
 
 # ARPACK
 if(NOT CCX_FULL_STATIC)
-  if(MINGW AND NOT CALCULIX_INT64)
+  if((MINGW AND NOT CALCULIX_INT64) OR (APPLE AND ARPACK_LIBRARY_DIR))
     # MSYS2 also ships ARPACK with 64-bit integers. Select the LP64
     # library via the existing FindARPACK module instead of its config package.
+    # On macOS, honor an explicitly selected Homebrew ARPACK library.
     find_package(ARPACK MODULE REQUIRED)
   else()
     find_package(arpackng CONFIG)
@@ -234,6 +240,11 @@ endif()
 
 # Use explicit archives rather than imported targets that may refer to DLLs.
 if(CCX_FULL_STATIC)
+  if(CALCULIX_INT64)
+    # Avoid the mixed-precision STRSM crash observed with PaStiX 6.4.0
+    # and OpenBLAS64 on Windows. Do not change the existing Linux builds.
+    target_compile_definitions(ccx PRIVATE CCX_PASTIX_FORCE_DOUBLE)
+  endif()
   include(StaticWindows)
   if(PARDISO)
     include(DynamicPardiso)

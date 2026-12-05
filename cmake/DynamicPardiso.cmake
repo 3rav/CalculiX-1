@@ -63,8 +63,13 @@ target_link_libraries(CalculiX PRIVATE "${CCX_PARDISO_LINK_LIBRARY}")
 
 message(STATUS
   "CalculiX: mixed static + dynamic PARDISO: ${CCX_PARDISO_LINK_LIBRARY}")
+if(CALCULIX_INT64)
+  set(_ccx_mkl_interface ILP64)
+else()
+  set(_ccx_mkl_interface LP64)
+endif()
 message(WARNING
-  "At run time set MKL_INTERFACE_LAYER=LP64 and "
+  "At run time set MKL_INTERFACE_LAYER=${_ccx_mkl_interface} and "
   "MKL_THREADING_LAYER=SEQUENTIAL (avoids Intel OpenMP alongside static libgomp). "
   "Sequential MKL PARDISO will not use multiple MKL threads. "
   "Make the corresponding oneMKL DLL(s) available via PATH/loader search path.")

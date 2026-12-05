@@ -4,7 +4,54 @@ CalculiX can be built using either make or CMake.
 
 Building with make requires manual adjustment of `src/Makefile` to set the correct paths to the required dependencies.
 
-CMake supports Linux and includes Windows build profiles for MSYS2 UCRT64 (MinGW-w64 GCC and gfortran). CMake will automatically discover dependencies for the standard build if they are installed to standard paths.
+CMake supports Linux and macOS and includes Windows build profiles for MSYS2 UCRT64 (MinGW-w64 GCC and gfortran). CMake will automatically discover dependencies for the standard build if they are installed to standard paths.
+
+## Continuous integration and releases
+
+Ordinary pushes to branches and pull requests run four I4 (LP64) builds:
+Windows UCRT64 x86_64, Ubuntu 24.04 x86_64, macOS 15 Apple Silicon (arm64)
+and macOS 15 Intel (x86_64). All four run the same analytical SPOOLES test.
+Both macOS jobs verify the native Mach-O architecture and use
+Homebrew GCC/gfortran, OpenBLAS and ARPACK, with SPOOLES 2.2 built
+from a checksum-verified Netlib source archive. Only SPOOLES is linked
+statically on macOS; this is not a distributable static build.
+The **Build and publish release** workflow runs all five Windows presets and
+the Linux GNU LP64 build, with the existing solver, import and ILP64 ABI
+checks. Run it manually from Actions to test/package a snapshot without
+publishing a release (manual dispatch requires the workflow on the default
+branch). Linux and macOS checks can also be run manually. macOS is CI-only;
+release assets remain the five Windows variants and one Linux variant.
+
+To publish, create a version tag on the intended, reviewed commit containing
+these workflows, then push the tag. Replace the illustrative version below:
+
+```sh
+git tag -a v2.23.0 -m "CalculiX v2.23.0"
+git push origin v2.23.0
+```
+
+The tag starts the full matrix. Only after every build and test succeeds,
+GitHub Actions checks that all six archives exist, validates them, generates
+`SHA256SUMS.txt`, and creates the GitHub Release with the binary assets and
+generated release notes. Manual runs never publish. A tag containing a
+hyphen produces a prerelease. Do not pre-create a published release for the
+same tag; the workflow creates the release itself.
+
+The Windows static packages need only system DLLs. The dynamic I4 package
+requires the matching UCRT64 runtime packages, and the PARDISO variants
+require matching Intel oneMKL runtime DLLs (not redistributed in these
+archives). Linux requires matching Ubuntu 24.04 runtime packages.
+Each archive includes the tested executable, license, build instructions and
+dependency/build information. Windows distribution executables are stripped
+of debug information after the original solver tests, their DLL imports are
+compared against the original, and the stripped copies undergo the same
+analytical solver tests and a version smoke test before packaging. The I8
+original remains available during CI for GDB, and matching separate debug
+symbols are retained as Actions artifacts for 90 days (not in the release
+archives). The I8 distribution executable must be smaller than 100 MiB.
+Before distributing binaries,
+ensure that applicable third-party license notices and corresponding source
+obligations are met for the selected dependencies.
 
 ## Windows (MSYS2 UCRT64)
 
@@ -55,9 +102,9 @@ build without StarPU, point `CCX_STATIC_PASTIX_PREFIX` to it instead.
 `CCX_STATIC_PASTIX_LIBDIR` can override its library directory. CMake rejects
 PaStiX archives that require StarPU in this profile rather than importing a DLL.
 
-`CCX_FULL_STATIC=ON` currently requires GCC/gfortran, LP64, SPOOLES and
-PaStiX 6.4.0. It does not support ILP64, PaStiX4CalculiX or MKL as the BLAS/LAPACK
-provider. It selects the actual `.a` archives rather than `.dll.a` import
+`CCX_FULL_STATIC=ON` requires GCC/gfortran and PaStiX 6.4.0. The LP64
+profile also requires SPOOLES; the ILP64 profile excludes it. The static
+configuration does not support PaStiX4CalculiX or MKL as the BLAS/LAPACK provider. It selects the actual `.a` archives rather than `.dll.a` import
 libraries. `CCX_STATIC_PREFIX` and `CCX_STATIC_LIBDIR` may be overridden if needed.
 The headers and archives must come from matching LP64 builds. The Windows
 static CPU-only profile is checked with a small analytical linear-elastic test
@@ -93,8 +140,15 @@ objdump -p build/ucrt64-pardiso-lp64/CalculiX.exe | grep 'DLL Name:'
 Use the actual import library (`mkl_rt.lib` or `libmkl_rt.dll.a`), not a static
 MKL archive. Make the matching oneMKL runtime DLLs available at execution time.
 The mixed executable requires these DLLs even when another solver is selected.
-The CI build with oneMKL 2025.3.1 directly imports `mkl_rt.2.dll` in addition
-to Windows system DLLs; oneMKL may load other runtime DLLs itself.
+Each full release run resolves the latest stable compatible oneMKL packages
+from PyPI on Windows x86_64, without a hard-coded MKL version. The resolved
+version must be identical for mkl, mkl-devel and mkl-include, and is shared
+by both PARDISO presets. If the resolution or any solver test fails, no
+release is published. The actual installed versions, runtime DLL names and
+pip installation report are included in each PARDISO archive. The executable
+imports one versioned mkl_rt DLL in addition to Windows system DLLs;
+oneMKL may load other runtime DLLs itself. Use the runtime version recorded
+in the archive, not an arbitrary newer or older DLL.
 Before running it, select the LP64 interface and sequential MKL threading:
 
 ```sh
@@ -105,6 +159,52 @@ export MKL_THREADING_LAYER=SEQUENTIAL
 This avoids a second OpenMP runtime alongside the statically linked GNU OpenMP;
 PARDISO itself is single-threaded in this configuration. The normal Intel/MKL
 build configuration remains unchanged.
+
+### 64-bit integer (I8 / ILP64) Windows profiles
+
+I4 and I8 describe the size of integer indices, not floating-point precision.
+Both builds retain CalculiX's double-precision floating-point calculations.
+
+The ILP64 configuration excludes SPOOLES and uses matching 64-bit PaStiX,
+SPM, SCOTCH, ARPACK and OpenBLAS libraries. METIS is disabled in this profile.
+Use a separate UCRT64 environment: the MSYS2 SCOTCH and SCOTCH64 packages
+conflict, and the stock MSYS2 PaStiX package uses 32-bit indices.
+
+In that separate environment, install the same GNU build tools plus:
+
+```sh
+pacman -S --needed curl tar mingw-w64-ucrt-x86_64-openblas64 \
+  mingw-w64-ucrt-x86_64-arpack64 mingw-w64-ucrt-x86_64-scotch64 \
+  mingw-w64-ucrt-x86_64-hwloc mingw-w64-ucrt-x86_64-pkgconf \
+  mingw-w64-ucrt-x86_64-libtool mingw-w64-ucrt-x86_64-zlib \
+  mingw-w64-ucrt-x86_64-bzip2 mingw-w64-ucrt-x86_64-xz
+bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static-i8" 8
+cmake --preset ucrt64-static-ilp64 \
+  -DCCX_STATIC_PASTIX_PREFIX="$(cygpath -am "$PWD/deps/pastix-static-i8")"
+cmake --build --preset ucrt64-static-ilp64 --parallel
+```
+
+For dynamic PARDISO, use `ucrt64-pardiso-ilp64` with the same oneMKL
+header/import library arguments as for LP64. Set `MKL_INTERFACE_LAYER=ILP64`
+and `MKL_THREADING_LAYER=SEQUENTIAL` before execution. Never use an LP64
+oneMKL interface with an I8 executable. Keep `PASTIX_ORDERING=0` (SCOTCH).
+The I8 helper explicitly selects the ILP64 LAPACKE interface and disables
+multi-threaded SCOTCH ordering while retaining multi-threaded PaStiX factorization
+and solve. The Windows static I8 profile also forces PaStiX double precision
+(`IPARM_MIXED=0`) to avoid a crash observed in the mixed-precision triangular
+solve with OpenBLAS64. I4 retains the original mixed-precision behavior.
+The I8 helper uses the OpenBLAS64 CBLAS and LAPACKE headers in place of
+the fallback headers bundled with PaStiX and SPM, and checks their integer
+widths and TRSM prototypes. This avoids mixing 32-bit BLAS declarations
+with 64-bit BLAS binaries on Windows (LLP64). The helper also corrects the
+randomized QR kernels' four-element LARNV seed arrays to use `lapack_int`
+and treats incompatible pointer types as errors. CI checks the LARNV seed
+update and surrounding memory guards. The helper builds only the required
+`pastix`, `pastix_kernels` and `spm` library targets, excluding upstream
+example and test executables from the private installation. CalculiX CI
+still runs its own numerical and ABI tests. CI verifies the actual
+compiler header dependencies, the selected precision, the linked OpenBLAS64
+triangular solves, ARPACK64 eigenproblem and SCOTCH64 ordering at runtime.
 
 ## 1. Prerequisites
 
