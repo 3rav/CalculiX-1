@@ -122,7 +122,10 @@ jobs:
           })
           if ($dlls.Count -eq 0) { throw 'No PE imports found' }
           foreach ($dll in $dlls) {
-            if ($mixed -and $dll -match '^mkl_rt(?:[.]\d+)?[.]dll
+            if ($mixed -and $dll -match '^mkl_rt(?:[.]\d+)?[.]dll$') {
+              $mklImports++
+              continue
+            }
             if ($dll -match '^(api-ms-win-|ext-ms-win-)') { continue }
             if ($dll -match '^(lib|msys-|cyg|mkl|iomp|vcomp)') {
               throw "Non-system runtime/solver DLL: $dll"
@@ -167,61 +170,6 @@ jobs:
             $solvers += 'PARDISO'
           }
           ./test/ci/check-static-solvers.ps1 -Executable 'build/${{ matrix.preset }}/CalculiX.exe' -OutputDirectory build/solver-tests -Solvers $solvers
-      - name: Upload diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: diagnostics-${{ matrix.preset }}
-          path: |
-            packages.txt
-            pe-imports.txt
-            dll-imports.txt
-            link-command.txt
-            build/solver-tests/**
-            build/${{ matrix.preset }}/CalculiX.map
-            build/${{ matrix.preset }}/CMakeCache.txt
-            build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
-          if-no-files-found: warn
-      - name: Upload static executable
-        if: success() && matrix.preset == 'ucrt64-static-lp64'
-        uses: actions/upload-artifact@v4
-        with:
-          name: CalculiX-ucrt64-static-lp64
-          path: build/ucrt64-static-lp64/CalculiX.exe
-          if-no-files-found: error
-) {
-              $mklImports++
-              continue
-            }
-            if ($dll -match '^(api-ms-win-|ext-ms-win-)') { continue }
-            if ($dll -match '^(lib|msys-|cyg|mkl|iomp|vcomp)') {
-              throw "Non-system runtime/solver DLL: $dll"
-            }
-            if (-not (Test-Path -LiteralPath (Join-Path "$env:SystemRoot\System32" $dll))) {
-              throw "Non-system DLL: $dll"
-            }
-          }
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $exe = (Resolve-Path 'build/ucrt64-static-lp64/CalculiX.exe').Path
-          # CalculiX -v calls stop(), which uses exit(201) in src/stop.f.
-          # Capture the native exit status explicitly; do not treat it as a PowerShell error.
-          $PSNativeCommandUseErrorActionPreference = $false
-          $version = & $exe -v 2>&1 | Out-String
-          $versionExit = $LASTEXITCODE
-          $version
-          Write-Host "Version command exit code: $versionExit"
-          if ($versionExit -ne 201 -or $version -notmatch 'This is Version') {
-            throw 'Static executable failed the version smoke test'
-          }
-          # The GitHub Actions pwsh wrapper propagates LASTEXITCODE by default.
-          # Only after verifying the exact expected exit status, return success.
-          exit 0
-      - name: Verify static SPOOLES and PaStiX numerical results
-        if: matrix.preset == 'ucrt64-static-lp64'
-        shell: pwsh
-        run: |
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          ./test/ci/check-static-solvers.ps1 -Executable build/ucrt64-static-lp64/CalculiX.exe -OutputDirectory build/solver-tests
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
