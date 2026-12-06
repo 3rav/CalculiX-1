@@ -68,7 +68,7 @@ if(CALCULIX_INT64)
 else()
   set(_ccx_mkl_interface LP64)
 endif()
-message(WARNING
+message(STATUS
   "At run time set MKL_INTERFACE_LAYER=${_ccx_mkl_interface} and "
   "MKL_THREADING_LAYER=SEQUENTIAL (avoids Intel OpenMP alongside static libgomp). "
   "Sequential MKL PARDISO will not use multiple MKL threads. "

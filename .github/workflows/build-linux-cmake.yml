@@ -3,8 +3,7 @@ name: Linux CMake regression
 on:
   push:
     branches:
-      - '**'
-      - '!release-test/**'
+      - master
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -22,10 +21,11 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.full && github.run_id || 'regression' }}
       cancel-in-progress: ${{ !inputs.full }}
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Install upstream Linux dependencies
         run: |
           sudo apt-get update
@@ -38,9 +38,10 @@ jobs:
         shell: pwsh
         run: |
           ./test/ci/check-static-solvers.ps1 -Executable build/gnu-lp64/CalculiX -OutputDirectory build/solver-tests -Solvers SPOOLES
+          ./test/ci/check-extended-solvers.ps1 -Executable build/gnu-lp64/CalculiX -OutputDirectory build/solver-tests/extended -Solvers SPOOLES
       - name: Upload diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: diagnostics-linux-gnu-lp64
           path: |
@@ -60,7 +61,7 @@ jobs:
           tar -czf release/CalculiX-linux-x86_64-i4-dynamic-ubuntu24.04.tar.gz -C release/stage .
       - name: Upload release package
         if: success() && inputs.full
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-linux-gnu-lp64
           path: release/*.tar.gz

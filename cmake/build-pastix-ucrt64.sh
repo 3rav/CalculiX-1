@@ -34,6 +34,7 @@ case "$index_bytes" in
   *) echo "Integer size must be 4 or 8" >&2; exit 1 ;;
 esac
 
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 prefix="$(cygpath -am "$1")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -60,41 +61,12 @@ if [[ "$index_bytes" == 8 ]]; then
     test -f "$dir/lapacke.h"
     echo "Original CBLAS TRSM declaration ($dir):"
     grep -A4 -m1 'cblas_dtrsm(' "$dir/cblas.h"
-    cat > "$dir/cblas.h" <<'EOF'
-#ifndef CCX_PASTIX_OPENBLAS64_CBLAS_H
-#define CCX_PASTIX_OPENBLAS64_CBLAS_H
-#include <openblas64/cblas.h>
-_Static_assert(sizeof(blasint) == 8, "OpenBLAS CBLAS ABI must be ILP64");
-#endif
-EOF
-    cat > "$dir/lapacke.h" <<'EOF'
-#ifndef CCX_PASTIX_OPENBLAS64_LAPACKE_H
-#define CCX_PASTIX_OPENBLAS64_LAPACKE_H
-#ifndef LAPACK_ILP64
-#define LAPACK_ILP64
-#endif
-#include <openblas64/lapacke.h>
-_Static_assert(sizeof(lapack_int) == 8, "OpenBLAS LAPACKE ABI must be ILP64");
-#endif
-EOF
+    cp "$script_dir/patches/pastix-6.4.0/cblas.h" "$dir/cblas.h"
+    cp "$script_dir/patches/pastix-6.4.0/lapacke.h" "$dir/lapacke.h"
     # Compile an ABI probe through the same local header names used by
     # PaStiX and SPM. Explicitly check the full DTRSM and STRSM signatures,
     # including dimensions passed in 64-bit Windows argument slots.
-    cat > abi-header-check.c <<'EOF'
-#include "cblas.h"
-#include "lapacke.h"
-typedef void (*dtrsm_t)(CBLAS_ORDER, CBLAS_SIDE, CBLAS_UPLO,
-                       CBLAS_TRANSPOSE, CBLAS_DIAG, blasint, blasint,
-                       double, const double *, blasint, double *, blasint);
-typedef void (*strsm_t)(CBLAS_ORDER, CBLAS_SIDE, CBLAS_UPLO,
-                       CBLAS_TRANSPOSE, CBLAS_DIAG, blasint, blasint,
-                       float, const float *, blasint, float *, blasint);
-_Static_assert(__builtin_types_compatible_p(__typeof__(&cblas_dtrsm), dtrsm_t),
-               "Incorrect CBLAS DTRSM declaration");
-_Static_assert(__builtin_types_compatible_p(__typeof__(&cblas_strsm), strsm_t),
-               "Incorrect CBLAS STRSM declaration");
-int main(void) { return 0; }
-EOF
+    cp "$script_dir/patches/pastix-6.4.0/abi-header-check.c" abi-header-check.c
     gcc -std=c11 -I"$dir" -DLAPACK_ILP64 -fsyntax-only abi-header-check.c
     echo "PASS: $dir CBLAS/LAPACKE ILP64 headers and TRSM prototypes"
   done
@@ -103,19 +75,18 @@ EOF
   # release's randomized QR kernels use int[4], which is too small
   # for ILP64. Correct the original precision templates, not generated
   # files; retain the exact seed values and do not cast pointers.
+  # All three files were present in the pinned archive in the validated build.
+  # Fail on missing files, unexpected declarations or partial application.
   for file in src/kernels/core_zrqrcp.c src/kernels/core_zrqrrt.c src/kernels/core_ztqrcp.c; do
-    if [[ ! -f "$file" ]]; then
-      echo "Optional QR template not present: $file"
-      continue
-    fi
-    if grep -Eq '^[[:space:]]*int[[:space:]]+SEED[[:space:]]*\[4\]' "$file"; then
-      sed -i -E 's/^([[:space:]]*)int([[:space:]]+SEED[[:space:]]*\[4\])/\1lapack_int\2/' "$file"
-    fi
-    grep -En '^[[:space:]]*lapack_int[[:space:]]+SEED[[:space:]]*\[4\]' "$file"
+    test -f "$file"
+    test "$(grep -Ec '^[[:space:]]*int[[:space:]]+SEED[[:space:]]*\[4\]' "$file")" -eq 1
+  done
+  patch --dry-run --batch --forward --fuzz=0 -d src -p1 < "$script_dir/patches/pastix-6.4.0/ilp64-larnv.patch"
+  patch --batch --forward --fuzz=0 -d src -p1 < "$script_dir/patches/pastix-6.4.0/ilp64-larnv.patch"
+  for file in src/kernels/core_zrqrcp.c src/kernels/core_zrqrrt.c src/kernels/core_ztqrcp.c; do
+    test "$(grep -Ec '^[[:space:]]*lapack_int[[:space:]]+SEED[[:space:]]*\[4\]' "$file")" -eq 1
     echo "PASS: ILP64 random seed in $file"
   done
-  # The rqrcp template is known to be present in the pinned 6.4.0 release.
-  grep -Eq '^[[:space:]]*lapack_int[[:space:]]+SEED[[:space:]]*\[4\]' src/kernels/core_zrqrcp.c
   # Record all LAPACKE call sites for review, excluding bundled prototypes.
   # Build all enabled kernels with the real ILP64 declarations and make
   # incompatible pointer arguments an error, even with older GCC versions.

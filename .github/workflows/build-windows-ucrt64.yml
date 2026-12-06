@@ -3,8 +3,7 @@ name: Windows UCRT64 CMake
 on:
   push:
     branches:
-      - '**'
-      - '!release-test/**'
+      - master
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -30,8 +29,7 @@ jobs:
     concurrency:
       group: windows-${{ github.ref }}-${{ matrix.preset }}-${{ inputs.full && github.run_id || 'regression' }}
       cancel-in-progress: ${{ !inputs.full }}
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: windows-latest
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
@@ -40,13 +38,15 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         with:
           msystem: UCRT64
           update: true
           install: >-
-            curl tar diffutils
+            curl tar diffutils patch
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-gcc-fortran
             mingw-w64-ucrt-x86_64-cmake
@@ -75,9 +75,15 @@ jobs:
           echo "CCX_UCRT_BIN=$(cygpath -aw "$MINGW_PREFIX/bin")" >> "$GITHUB_ENV"
       - name: Set up Python for oneMKL
         if: startsWith(matrix.preset, 'ucrt64-pardiso-')
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
+      - name: Download resolved oneMKL wheel lock
+        if: startsWith(matrix.preset, 'ucrt64-pardiso-')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mkl-resolution
+          path: .
       - name: Install Intel oneMKL for mixed build
         if: startsWith(matrix.preset, 'ucrt64-pardiso-')
         shell: pwsh
@@ -182,7 +188,7 @@ jobs:
         run: ./test/ci/check-windows.ps1 -Preset '${{ matrix.preset }}' -Release -ExperimentalTbb
       - name: Upload separate I8 debug symbols
         if: "!cancelled() && inputs.full && endsWith(matrix.preset, '-ilp64') && steps.build.outcome == 'success'"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: debug-symbols-${{ matrix.preset }}
           path: release/debug/*
@@ -191,7 +197,7 @@ jobs:
           overwrite: true
       - name: Upload diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: diagnostics-${{ matrix.preset }}
           path: |
@@ -199,6 +205,8 @@ jobs:
             mkl-packages.txt
             mkl-runtime.txt
             mkl-install-report.json
+            mkl-requirements.lock
+            mkl-resolution.json
             pe-imports.txt
             dll-imports.txt
             link-command.txt
@@ -219,7 +227,7 @@ jobs:
         run: bash cmake/package-windows.sh '${{ matrix.preset }}'
       - name: Upload release package
         if: success() && inputs.full
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-windows-${{ matrix.preset }}
           path: release/*.zip

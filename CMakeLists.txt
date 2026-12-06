@@ -170,7 +170,7 @@ endif()
 
 # ARPACK
 if(NOT CCX_FULL_STATIC)
-  if((MINGW AND NOT CALCULIX_INT64) OR (APPLE AND ARPACK_LIBRARY_DIR))
+  if((MINGW AND NOT CALCULIX_INT64) OR (APPLE AND (ARPACK_LIBRARY_FILE OR ARPACK_LIBRARY_DIR)))
     # MSYS2 also ships ARPACK with 64-bit integers. Select the LP64
     # library via the existing FindARPACK module instead of its config package.
     # On macOS, honor an explicitly selected Homebrew ARPACK library.

@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $prefix = Join-Path $PWD 'deps/mkl'
 if ($env:CCX_MKL_VERSION -notmatch '^\d+(\.\d+)+$') { throw 'Missing or invalid resolved stable oneMKL version' }
 $version = $env:CCX_MKL_VERSION
-python -m pip install --index-url https://pypi.org/simple --only-binary=:all: --ignore-installed --prefix "$prefix" --report mkl-install-report.json "mkl==$version" "mkl-devel==$version" "mkl-include==$version"
+python -m pip install --index-url https://pypi.org/simple --only-binary=:all: --ignore-installed --prefix "$prefix" --report mkl-install-report.json --require-hashes -r mkl-requirements.lock
 if ($LASTEXITCODE -ne 0) { throw 'oneMKL installation failed' }
 $report = Get-Content mkl-install-report.json -Raw | ConvertFrom-Json
 foreach ($name in @('mkl', 'mkl-devel', 'mkl-include')) {

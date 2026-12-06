@@ -46,4 +46,8 @@ if ($Release) {
 }
 $expectedMixed = if ($ilp64) { 0 } elseif ($dynamic) { -1 } else { 1 }
 & "$PSScriptRoot/check-static-solvers.ps1" -Executable $exe -OutputDirectory $output -Solvers $solvers -ExpectedPastixMixed $expectedMixed
+if ($Release) {
+    # Keep TBB smoke/mesh coverage separate; no claim about actual TBB worker counts.
+    & "$PSScriptRoot/check-extended-solvers.ps1" -Executable $exe -OutputDirectory (Join-Path $output 'extended') -Solvers $solvers -SkipModal:$ExperimentalTbb
+}
 exit 0
