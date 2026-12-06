@@ -2,6 +2,8 @@ name: Build and publish release
 
 on:
   push:
+    branches:
+      - 'release-test/**'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -53,6 +55,7 @@ jobs:
     uses: ./.github/workflows/build-windows-ucrt64.yml
     with:
       full: true
+      tbb_smoke: ${{ github.ref_type != 'tag' }}
       mkl_version: ${{ needs.resolve-mkl.outputs.version }}
 
   linux:

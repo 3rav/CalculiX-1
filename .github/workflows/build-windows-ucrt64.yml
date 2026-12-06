@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - '**'
+      - '!release-test/**'
   pull_request:
   workflow_dispatch:
   workflow_call:
     inputs:
+      tbb_smoke:
+        description: Test experimental TBB on staged PARDISO binaries (snapshots only)
+        type: boolean
+        default: false
       full:
         description: Build and package all five Windows profiles
         type: boolean
@@ -22,6 +27,10 @@ permissions:
 
 jobs:
   build:
+    concurrency:
+      group: windows-${{ github.ref }}-${{ matrix.preset }}-${{ inputs.full && github.run_id || 'regression' }}
+      cancel-in-progress: ${{ !inputs.full }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -74,34 +83,7 @@ jobs:
         shell: pwsh
         env:
           CCX_MKL_VERSION: ${{ inputs.mkl_version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $prefix = Join-Path $PWD 'deps/mkl'
-          if ($env:CCX_MKL_VERSION -notmatch '^\d+(\.\d+)+$') { throw 'Missing or invalid resolved stable oneMKL version' }
-          $version = $env:CCX_MKL_VERSION
-          python -m pip install --index-url https://pypi.org/simple --only-binary=:all: --ignore-installed --prefix "$prefix" --report mkl-install-report.json "mkl==$version" "mkl-devel==$version" "mkl-include==$version"
-          if ($LASTEXITCODE -ne 0) { throw 'oneMKL installation failed' }
-          $report = Get-Content mkl-install-report.json -Raw | ConvertFrom-Json
-          foreach ($name in @('mkl', 'mkl-devel', 'mkl-include')) {
-            $matches = @($report.install | Where-Object { ($_.metadata.name -replace '_','-') -eq $name })
-            if ($matches.Count -ne 1 -or $matches[0].metadata.version -ne $version) { throw "Unexpected installed version of $name" }
-          }
-          $report.install | ForEach-Object { "$($_.metadata.name)==$($_.metadata.version)" } | Sort-Object | Set-Content -Encoding utf8 mkl-packages.txt
-          Get-Content mkl-packages.txt
-          $headers = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter mkl_service.h)
-          $imports = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter mkl_rt.lib)
-          $runtime = @(Get-ChildItem -LiteralPath $prefix -Recurse -File | Where-Object Name -Match '^mkl_rt(?:[.]\d+)?[.]dll$')
-          if ($headers.Count -ne 1 -or $imports.Count -ne 1 -or $runtime.Count -lt 1) {
-            throw 'Cannot locate unique oneMKL headers, import library and runtime DLL'
-          }
-          $dllDirs = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter '*.dll' | ForEach-Object DirectoryName | Sort-Object -Unique)
-          "CCX_MKL_INCLUDE=$($headers[0].DirectoryName.Replace('\','/'))" >> $env:GITHUB_ENV
-          "CCX_MKL_IMPORT=$($imports[0].FullName.Replace('\','/'))" >> $env:GITHUB_ENV
-          "CCX_MKL_DLL_DIRS=$($dllDirs -join ';')" >> $env:GITHUB_ENV
-          Write-Host "MKL import library: $($imports[0].FullName)"
-          Write-Host "MKL runtime: $($runtime.FullName -join ', ')"
-          "oneMKL version: $version" | Set-Content -Encoding utf8 mkl-runtime.txt
-          $runtime | ForEach-Object Name | Add-Content -Encoding utf8 mkl-runtime.txt
+        run: ./cmake/install-mkl.ps1
       - name: Build static CPU-only PaStiX
         if: matrix.preset != 'ucrt64-lp64'
         run: |
@@ -147,61 +129,11 @@ jobs:
         id: import_check
         if: matrix.preset != 'ucrt64-lp64'
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $mixed = '${{ matrix.preset }}' -like 'ucrt64-pardiso-*'
-          $ilp64 = '${{ matrix.preset }}' -like '*-ilp64'
-          $mklImports = 0
-          $dlls = @(Get-Content dll-imports.txt | ForEach-Object {
-            if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] }
-          })
-          if ($dlls.Count -eq 0) { throw 'No PE imports found' }
-          foreach ($dll in $dlls) {
-            if ($mixed -and $dll -match '^mkl_rt(?:[.]\d+)?[.]dll$') {
-              $mklImports++
-              continue
-            }
-            if ($dll -match '^(api-ms-win-|ext-ms-win-)') { continue }
-            if ($dll -match '^(lib|msys-|cyg|mkl|iomp|vcomp)') {
-              throw "Non-system runtime/solver DLL: $dll"
-            }
-            if (-not (Test-Path -LiteralPath (Join-Path "$env:SystemRoot\System32" $dll))) {
-              throw "Non-system DLL: $dll"
-            }
-          }
-          if ($mixed -and $mklImports -ne 1) {
-            throw 'Mixed executable must directly import exactly one mkl_rt DLL'
-          }
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          if ($mixed) {
-            $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
-            $env:MKL_INTERFACE_LAYER = if ($ilp64) { 'ILP64' } else { 'LP64' }
-            $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
-          }
-          $exe = (Resolve-Path 'build/${{ matrix.preset }}/CalculiX.exe').Path
-          # CalculiX -v calls stop(), which uses exit(201) in src/stop.f.
-          # Capture the native exit status explicitly; do not treat it as a PowerShell error.
-          $PSNativeCommandUseErrorActionPreference = $false
-          $version = & $exe -v 2>&1 | Out-String
-          $versionExit = $LASTEXITCODE
-          $version
-          Write-Host "Version command exit code: $versionExit"
-          if ($versionExit -ne 201 -or $version -notmatch 'This is Version') {
-            throw 'Static executable failed the version smoke test'
-          }
-          # The GitHub Actions pwsh wrapper propagates LASTEXITCODE by default.
-          # Only after verifying the exact expected exit status, return success.
-          exit 0
+        run: ./test/ci/check-windows-imports.ps1 -Preset '${{ matrix.preset }}'
       - name: Verify dynamic I4 SPOOLES numerical result
         if: matrix.preset == 'ucrt64-lp64'
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not (Test-Path -LiteralPath $env:CCX_UCRT_BIN)) {
-            throw 'Cannot locate UCRT64 runtime directory'
-          }
-          $env:PATH = "$env:CCX_UCRT_BIN;$env:SystemRoot\System32;$env:SystemRoot"
-          ./test/ci/check-static-solvers.ps1 -Executable build/ucrt64-lp64/CalculiX.exe -OutputDirectory build/solver-tests -Solvers SPOOLES
+        run: ./test/ci/check-windows.ps1 -Preset '${{ matrix.preset }}'
       - name: Verify ILP64 library ABI at runtime
         if: endsWith(matrix.preset, '-ilp64')
         run: |
@@ -221,18 +153,7 @@ jobs:
         id: solver_tests
         if: "!cancelled() && matrix.preset != 'ucrt64-lp64' && steps.build.outcome == 'success' && steps.import_check.outcome == 'success'"
         shell: pwsh
-        run: |
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $ilp64 = '${{ matrix.preset }}' -like '*-ilp64'
-          [string[]]$solvers = if ($ilp64) { 'PASTIX' } else { 'SPOOLES', 'PASTIX' }
-          if ('${{ matrix.preset }}' -like 'ucrt64-pardiso-*') {
-            $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
-            $env:MKL_INTERFACE_LAYER = if ($ilp64) { 'ILP64' } else { 'LP64' }
-            $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
-            $solvers += 'PARDISO'
-          }
-          $expectedMixed = if ($ilp64) { 0 } else { 1 }
-          ./test/ci/check-static-solvers.ps1 -Executable 'build/${{ matrix.preset }}/CalculiX.exe' -OutputDirectory build/solver-tests -Solvers $solvers -ExpectedPastixMixed $expectedMixed
+        run: ./test/ci/check-windows.ps1 -Preset '${{ matrix.preset }}'
       - name: Backtrace failed I8 PaStiX analysis
         if: failure() && endsWith(matrix.preset, '-ilp64') && steps.solver_tests.outcome == 'failure'
         run: |
@@ -250,62 +171,15 @@ jobs:
           cat gdb-pastix.txt
       - name: Separate Windows release debug information
         if: success() && inputs.full
-        run: |
-          set -euo pipefail
-          preset='${{ matrix.preset }}'
-          original="build/$preset/CalculiX.exe"
-          staged=release/stage/CalculiX.exe
-          mkdir -p release/stage release/debug
-          cp "$original" "$staged"
-          if [[ "$preset" == *-ilp64 ]]; then
-            objcopy --only-keep-debug "$original" release/debug/CalculiX.debug
-            test -s release/debug/CalculiX.debug
-          fi
-          strip --strip-debug "$staged"
-          if [[ "$preset" == *-ilp64 ]]; then
-            objcopy --add-gnu-debuglink=release/debug/CalculiX.debug "$staged"
-          fi
-          objdump -h "$staged" > release-sections.txt
-          if grep -Eq '[[:space:]]\.(debug|zdebug)_' release-sections.txt; then
-            echo "Unexpected DWARF section in distribution executable" >&2
-            exit 1
-          fi
-          objdump -p "$staged" | grep 'DLL Name:' > release-dll-imports.txt
-          diff -u dll-imports.txt release-dll-imports.txt
-          before=$(stat -c %s "$original")
-          after=$(stat -c %s "$staged")
-          printf 'Original EXE: %s bytes\nRelease EXE: %s bytes\n' "$before" "$after" | tee release-sizes.txt
-          if [[ "$preset" == *-ilp64 ]]; then
-            test "$after" -lt "$before"
-            test "$after" -lt 104857600
-            objdump -s -j .gnu_debuglink "$staged" > release-debuglink.txt
-            sha256sum release/debug/CalculiX.debug "$staged" > release/debug/SHA256SUMS.txt
-          fi
+        run: bash cmake/prepare-release.sh '${{ matrix.preset }}'
       - name: Verify stripped Windows release executable
         if: success() && inputs.full
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $ilp64 = '${{ matrix.preset }}' -like '*-ilp64'
-          $dynamic = '${{ matrix.preset }}' -eq 'ucrt64-lp64'
-          [string[]]$solvers = if ($ilp64) { 'PASTIX' } elseif ($dynamic) { 'SPOOLES' } else { 'SPOOLES', 'PASTIX' }
-          if ($dynamic) { $env:PATH = "$env:CCX_UCRT_BIN;$env:PATH" }
-          if ('${{ matrix.preset }}' -like 'ucrt64-pardiso-*') {
-            $env:PATH += ";$env:CCX_MKL_DLL_DIRS"
-            $env:MKL_INTERFACE_LAYER = if ($ilp64) { 'ILP64' } else { 'LP64' }
-            $env:MKL_THREADING_LAYER = 'SEQUENTIAL'
-            $solvers += 'PARDISO'
-          }
-          $exe = (Resolve-Path 'release/stage/CalculiX.exe').Path
-          $PSNativeCommandUseErrorActionPreference = $false
-          $version = & $exe -v 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 201 -or $version -notmatch 'This is Version') {
-            throw 'Stripped executable failed the version smoke test'
-          }
-          $expectedMixed = if ($ilp64) { 0 } elseif ($dynamic) { -1 } else { 1 }
-          ./test/ci/check-static-solvers.ps1 -Executable $exe -OutputDirectory build/release-solver-tests -Solvers $solvers -ExpectedPastixMixed $expectedMixed
-          exit 0
+        run: ./test/ci/check-windows.ps1 -Preset '${{ matrix.preset }}' -Release
+      - name: Experimental PARDISO TBB smoke test
+        if: success() && inputs.full && inputs.tbb_smoke && startsWith(matrix.preset, 'ucrt64-pardiso-')
+        shell: pwsh
+        run: ./test/ci/check-windows.ps1 -Preset '${{ matrix.preset }}' -Release -ExperimentalTbb
       - name: Upload separate I8 debug symbols
         if: "!cancelled() && inputs.full && endsWith(matrix.preset, '-ilp64') && steps.build.outcome == 'success'"
         uses: actions/upload-artifact@v4
@@ -330,6 +204,7 @@ jobs:
             link-command.txt
             build/solver-tests/**
             build/release-solver-tests/**
+            build/tbb-solver-tests/**
             release-sizes.txt
             release-sections.txt
             release-dll-imports.txt
@@ -341,27 +216,7 @@ jobs:
           if-no-files-found: warn
       - name: Package tested Windows executable
         if: success() && inputs.full
-        run: |
-          set -euo pipefail
-          preset='${{ matrix.preset }}'
-          case "$preset" in
-            ucrt64-lp64)          variant=i4-dynamic; runtime='Requires MSYS2 UCRT64 runtime packages: mingw-w64-ucrt-x86_64-gcc-libs, mingw-w64-ucrt-x86_64-libgfortran, mingw-w64-ucrt-x86_64-openblas, mingw-w64-ucrt-x86_64-arpack, mingw-w64-ucrt-x86_64-spooles. Use the UCRT64 shell or add its bin directory to PATH. SPOOLES only.' ;;
-            ucrt64-static-lp64)   variant=i4-static; runtime='Only Windows system DLLs required. SPOOLES and PaStiX.' ;;
-            ucrt64-pardiso-lp64)  variant=i4-pardiso; runtime='Requires matching Intel oneMKL runtime DLLs on PATH; see mkl-packages.txt, mkl-runtime.txt and dll-imports.txt. Set MKL_INTERFACE_LAYER=LP64 and MKL_THREADING_LAYER=SEQUENTIAL. SPOOLES, PaStiX and PARDISO.' ;;
-            ucrt64-static-ilp64)  variant=i8-static; runtime='Only Windows system DLLs required. PaStiX ILP64, double precision.' ;;
-            ucrt64-pardiso-ilp64) variant=i8-pardiso; runtime='Requires matching Intel oneMKL runtime DLLs on PATH; see mkl-packages.txt, mkl-runtime.txt and dll-imports.txt. Set MKL_INTERFACE_LAYER=ILP64 and MKL_THREADING_LAYER=SEQUENTIAL. PaStiX ILP64 and PARDISO.' ;;
-            *) exit 1 ;;
-          esac
-          mkdir -p release/stage
-          test -s release/stage/CalculiX.exe
-          cp LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release-sizes.txt release/stage/
-          printf '%s\n' "CalculiX Windows x86_64 ($variant)" "$runtime" "Commit: $GITHUB_SHA" "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" "The executable has been stripped of debug information and retested. I8 debug symbols are available separately in Actions. See INSTALL.md for build instructions and validation limits. Third-party runtime DLLs are not bundled." > release/stage/README.txt
-          files=(CalculiX.exe LICENSE INSTALL.md packages.txt dll-imports.txt link-command.txt release-sizes.txt README.txt)
-          if [[ "$preset" == ucrt64-pardiso-* ]]; then
-            cp mkl-packages.txt mkl-runtime.txt mkl-install-report.json release/stage/
-            files+=(mkl-packages.txt mkl-runtime.txt mkl-install-report.json)
-          fi
-          (cd release/stage && cmake -E tar cf "../CalculiX-windows-x86_64-$variant.zip" --format=zip "${files[@]}")
+        run: bash cmake/package-windows.sh '${{ matrix.preset }}'
       - name: Upload release package
         if: success() && inputs.full
         uses: actions/upload-artifact@v4
