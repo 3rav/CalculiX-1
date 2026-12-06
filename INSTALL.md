@@ -87,7 +87,7 @@ Use its internal scheduler (leave `PASTIX_SCHEDULER` unset or set it to `0`),
 not the StarPU or PaRSEC scheduler.
 
 ```sh
-pacman -S --needed curl tar mingw-w64-ucrt-x86_64-pastix \
+pacman -S --needed curl tar patch mingw-w64-ucrt-x86_64-pastix \
   mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-libtool \
   mingw-w64-ucrt-x86_64-zlib
 bash cmake/build-pastix-ucrt64.sh "$PWD/deps/pastix-static"
@@ -140,10 +140,9 @@ objdump -p build/ucrt64-pardiso-lp64/CalculiX.exe | grep 'DLL Name:'
 Use the actual import library (`mkl_rt.lib` or `libmkl_rt.dll.a`), not a static
 MKL archive. Make the matching oneMKL runtime DLLs available at execution time.
 The mixed executable requires these DLLs even when another solver is selected.
-Each full release run resolves the latest stable compatible oneMKL packages
-from PyPI on Windows x86_64, without a hard-coded MKL version. The resolved
-version must be identical for mkl, mkl-devel and mkl-include, and is shared
-by both PARDISO presets. If the resolution or any solver test fails, no
+Each full release run resolves the pinned Windows x86_64 oneMKL versions
+from cmake/mkl-requirements.txt. Both PARDISO presets use the same generated
+wheel lock and verify SHA-256 hashes during installation. If the resolution or any solver test fails, no
 release is published. The actual installed versions, runtime DLL names and
 pip installation report are included in each PARDISO archive. The executable
 imports one versioned mkl_rt DLL in addition to Windows system DLLs;
@@ -173,7 +172,7 @@ conflict, and the stock MSYS2 PaStiX package uses 32-bit indices.
 In that separate environment, install the same GNU build tools plus:
 
 ```sh
-pacman -S --needed curl tar mingw-w64-ucrt-x86_64-openblas64 \
+pacman -S --needed curl tar patch mingw-w64-ucrt-x86_64-openblas64 \
   mingw-w64-ucrt-x86_64-arpack64 mingw-w64-ucrt-x86_64-scotch64 \
   mingw-w64-ucrt-x86_64-hwloc mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-libtool mingw-w64-ucrt-x86_64-zlib \
@@ -193,6 +192,12 @@ multi-threaded SCOTCH ordering while retaining multi-threaded PaStiX factorizati
 and solve. The Windows static I8 profile also forces PaStiX double precision
 (`IPARM_MIXED=0`) to avoid a crash observed in the mixed-precision triangular
 solve with OpenBLAS64. I4 retains the original mixed-precision behavior.
+Existing CalculiX C/Fortran files, including its PaStiX 6.4.0 binding,
+are not edited in the checkout. Windows static builds require the MSYS2
+`patch` utility and apply a versioned compatibility patch only to a private
+copy under the CMake build directory. This is a build-time workaround, not a
+fix for the underlying mixed-precision crash. Non-static builds use the
+original upstream binding.
 The I8 helper uses the OpenBLAS64 CBLAS and LAPACKE headers in place of
 the fallback headers bundled with PaStiX and SPM, and checks their integer
 widths and TRSM prototypes. This avoids mixing 32-bit BLAS declarations

@@ -63,7 +63,12 @@ list(REMOVE_ITEM SOURCES
 # PaStiX v6.4.0 compatibility: substitute src/pastix.c
 if(PASTIX)
   list(APPEND CCX_SOURCE_EXCLUDES "pastix.c")
-  list(APPEND CCX_SOURCE_ADDITIONS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/compat/pastix/v6.4.0/pastix.c")
+  set(_ccx_pastix_binding "${CMAKE_CURRENT_SOURCE_DIR}/cmake/compat/pastix/v6.4.0/pastix.c")
+  if(CCX_FULL_STATIC)
+    include(PrepareWindowsPastix)
+    ccx_prepare_windows_pastix("${_ccx_pastix_binding}" _ccx_pastix_binding)
+  endif()
+  list(APPEND CCX_SOURCE_ADDITIONS "${_ccx_pastix_binding}")
 endif()
 
 # process source patching hooks
