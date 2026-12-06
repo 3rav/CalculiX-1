@@ -126,6 +126,8 @@ jobs:
         run: |
           set -euo pipefail
           cmake --build --preset '${{ matrix.preset }}' --parallel 4
+      - name: Verify build did not edit tracked CalculiX sources
+        run: git diff --exit-code HEAD -- src cmake/compat
       - name: Record direct DLL imports
         run: |
           set -euo pipefail
@@ -195,6 +197,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
           overwrite: true
+      # Extra opt-in coverage only for full snapshot builds, not ordinary
+      # pull requests or production tags. The default packaged binary is unchanged.
+      - name: Build optional SPOOLES MT profile
+        if: success() && inputs.full && inputs.tbb_smoke && matrix.preset == 'ucrt64-lp64'
+        run: |
+          set -euo pipefail
+          cmake --preset ucrt64-lp64 -B build/spooles-mt-check -DCCX_SPOOLES_MT=ON
+          cmake --build build/spooles-mt-check --parallel 4
+          git diff --exit-code HEAD -- src cmake/compat
+      - name: Verify optional SPOOLES MT profile
+        if: success() && inputs.full && inputs.tbb_smoke && matrix.preset == 'ucrt64-lp64'
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:CCX_UCRT_BIN;$env:PATH"
+          ./test/ci/check-extended-solvers.ps1 -Executable build/spooles-mt-check/CalculiX.exe -OutputDirectory build/spooles-mt-results -Solvers SPOOLES -RequireSpoolesMT
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -213,6 +230,8 @@ jobs:
             build/solver-tests/**
             build/release-solver-tests/**
             build/tbb-solver-tests/**
+            build/spooles-mt-results/**
+            build/spooles-mt-check/CMakeCache.txt
             release-sizes.txt
             release-sections.txt
             release-dll-imports.txt

@@ -89,3 +89,21 @@ if(SPOOLES_FOUND AND NOT TARGET SPOOLES::SPOOLES)
   )
 
 endif()
+
+# The optional MT archive must come from the same directory as the base
+# archive; never search an unrelated SPOOLES installation.
+if(CCX_SPOOLES_MT)
+  get_filename_component(_spooles_libdir "${_spooles_lib}" DIRECTORY)
+  find_library(_spooles_mt_lib NAMES spoolesMT
+    PATHS "${_spooles_libdir}" NO_DEFAULT_PATH NO_CACHE)
+  if(NOT _spooles_mt_lib OR NOT EXISTS "${_spooles_include_dir}/MT/spoolesMT.h")
+    message(FATAL_ERROR "CCX_SPOOLES_MT requires matching spoolesMT library and MT/spoolesMT.h")
+  endif()
+  find_package(Threads REQUIRED)
+  if(NOT TARGET SPOOLES::MT)
+    add_library(SPOOLES::MT UNKNOWN IMPORTED)
+    set_target_properties(SPOOLES::MT PROPERTIES
+      IMPORTED_LOCATION "${_spooles_mt_lib}"
+      INTERFACE_LINK_LIBRARIES "SPOOLES::SPOOLES;Threads::Threads")
+  endif()
+endif()

@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [Parameter(Mandatory=$true)][ValidateSet('SPOOLES','PASTIX','PARDISO')][string[]]$Solvers,
     [int[]]$ThreadCounts = @(1,4),
-    [switch]$SkipModal
+    [switch]$SkipModal,
+    [switch]$RequireSpoolesMT
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -95,7 +96,10 @@ function AssertSolver([string]$solver,[string]$log) {
         PARDISO { 'Factoring the system of equations using the (?:un)?symmetric pardiso solver' }
         PASTIX { 'IPARM_MIXED=\d+' }
     }
-    if ($log -notmatch $marker) { throw "$solver not confirmed in output" }
+    if ($log -notmatch $marker) {
+        Write-Host $log
+        throw "$solver not confirmed in output"
+    }
 }
 $reference = $null
 foreach ($threads in $ThreadCounts) {
@@ -106,6 +110,13 @@ foreach ($threads in $ThreadCounts) {
         $job = "$($solver.ToLowerInvariant())-$threads"
         $r = RunCase (Join-Path $out $job) $job ($template.Replace('@SOLVER@',$solver))
         AssertSolver $solver $r.Log
+        if ($RequireSpoolesMT -and $solver -eq 'SPOOLES') {
+            $reported=[regex]::Match($r.Log,'Using up to (\d+) cpu\(s\) for spooles')
+            if (-not $reported.Success -or ($threads -gt 1 -and [int]$reported.Groups[1].Value -lt 2)) {
+                throw "SPOOLES MT branch not confirmed for $job"
+            }
+            Write-Host "SPOOLES reported CPU limit: $($reported.Groups[1].Value); requested $threads"
+        }
         if ($r.Data -notmatch '(?im)^\s*displacements .* for set ALLN\s+and time') { throw "$job missing displacement output" }
         $rows = [regex]::Matches($r.Data,"(?m)^\s*(\d+)[ \t]+($number)[ \t]+($number)[ \t]+($number)[ \t]*\r?$")
         $seen = @{}
@@ -143,11 +154,19 @@ if (-not $SkipModal) {
     }
     $ref=@(Frequencies (Get-Content -Raw -LiteralPath (Join-Path $upstream 'beam8f.dat.ref')))
     foreach ($solver in $Solvers) {
+        # In upstream arpack.c, SOLVER=PASTIX delegates to PARDISO when
+        # both are compiled in. Keep the requested input and validate the
+        # actual backend; do not claim independent PaStiX modal coverage.
+        $backend=$solver
+        if ($solver -eq 'PASTIX' -and $Solvers -contains 'PARDISO') {
+            $backend='PARDISO'
+            Write-Host 'Modal SOLVER=PASTIX intentionally delegates to PARDISO in this combined build'
+        }
         $job="modal-$($solver.ToLowerInvariant())"
         $inputText=$beam -replace '(?im)^\*FREQUENCY[ \t]*\r?$',"*FREQUENCY, SOLVER=$solver"
         if ($inputText -eq $beam) { throw 'Unable to select modal solver' }
         $r=RunCase (Join-Path $out $job) $job $inputText
-        AssertSolver $solver $r.Log
+        AssertSolver $backend $r.Log
         $freq=@(Frequencies $r.Data)
         $maxRel=0.0
         for ($a=0;$a -lt 10;$a++) {
@@ -155,7 +174,7 @@ if (-not $SkipModal) {
             $maxRel=[Math]::Max($maxRel,[Math]::Abs($freq[$a]-$ref[$a])/$ref[$a])
         }
         if ($maxRel -gt 1e-3) { throw "$job eigenfrequency relative error $maxRel" }
-        Write-Host "PASS: $job; 10 upstream beam8f eigenfrequencies, max relative error $maxRel"
+        Write-Host "PASS: $job (actual backend $backend); 10 upstream beam8f eigenfrequencies, max relative error $maxRel"
     }
 }
 exit 0

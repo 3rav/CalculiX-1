@@ -122,6 +122,24 @@ runtime or solver DLLs should be required. Extra libraries supplied via
 `CCX_EXTRA_LIBS` must also be static to preserve this property. Test the
 executable outside the UCRT64 shell, without its `bin` directory on PATH.
 
+### Optional multithreaded SPOOLES (Windows I4)
+
+The existing upstream `USE_MT` implementation can be selected without
+modifying CalculiX source files. For the MSYS2 UCRT64 LP64 profiles:
+
+```sh
+cmake --preset ucrt64-lp64 -DCCX_SPOOLES_MT=ON
+cmake --build --preset ucrt64-lp64 --parallel
+export CCX_NPROC_EQUATION_SOLVER=4
+```
+
+The same option is available for static LP64 profiles with their usual
+PaStiX configuration arguments. It requires the matching SPOOLES MT
+headers and library (libspoolesMT.a in MSYS2). It is OFF by default and
+rejected for ILP64. Snapshot CI includes a separate optional MT build of
+the dynamic profile and checks the reported CPU limit plus analytical
+displacements; this does not establish a performance improvement.
+
 ### Optional dynamic Intel oneMKL PARDISO
 
 The mixed profile keeps OpenBLAS and the other UCRT64 dependencies static,
